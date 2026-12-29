@@ -1,0 +1,47 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "vn-forge"
+version = "0.1.0"
+description = "Engine-agnostic visual novel localization pipeline, MCP server, and Agent Skills (Agent + API hybrid)."
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.11"
+authors = [
+    { name = "Jose Francisco Cano Santos (hoid)" }
+]
+keywords = ["visual-novel", "localization", "translation", "mcp", "agents", "renpy", "llm"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: Other/Proprietary License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Games/Entertainment",
+    "Topic :: Text Processing :: Linguistic",
+]
+dependencies = [
+    "mcp>=2.0.0",
+    "pydantic>=2.7.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+vn-forge = "vn_forge.cli:main"
+vn-forge-mcp = "vn_forge.mcp_server:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vn_forge"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]

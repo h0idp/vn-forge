@@ -1,0 +1,25 @@
+[package]
+name = "vn_forge_patcher"
+version = "0.1.0"
+edition = "2021"
+description = "vn-forge Standalone GUI Visual Novel Patcher Template (Windows)"
+
+[[bin]]
+name = "vn-forge-patcher"
+path = "src/main.rs"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "glow"] }
+rfd = "0.15"
+sha2 = "0.10"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

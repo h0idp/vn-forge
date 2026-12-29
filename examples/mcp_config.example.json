@@ -1,0 +1,17 @@
+{
+  "mcpServers": {
+    "vn-forge": {
+      "command": "uv",
+      "args": [
+        "run",
+        "--directory",
+        "D:/Proyectos/vn-forge",
+        "vn-forge-mcp"
+      ],
+      "env": {
+        "VN_FORGE_API_BASE": "https://api.deepseek.com/v1",
+        "VN_FORGE_API_MODEL": "deepseek-chat"
+      }
+    }
+  }
+}

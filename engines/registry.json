@@ -1,0 +1,217 @@
+{
+  "schema_version": "1.0.0",
+  "engines": [
+    {
+      "id": "renpy",
+      "name": "Ren'Py",
+      "family": "python-vn",
+      "adapter": "builtin:renpy",
+      "extensions": [".rpa", ".rpyc", ".rpy"],
+      "directories": ["renpy", "game"],
+      "files": ["renpy/__init__.py"],
+      "encoding": "utf-8",
+      "external_tools": ["renpy-cli", "rpatool", "unrpyc"],
+      "notes": "Native UTF-8 support. Use Ren'Py CLI `translate` or built-in `.rpy` extractor when source `.rpy` files exist; unpack `.rpa` with rpatool and decompile `.rpyc` with unrpyc if needed."
+    },
+    {
+      "id": "kirikiri",
+      "name": "KiriKiri / KAG3 / TJS2",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".xp3", ".ks", ".tjs", ".scn"],
+      "files": ["krkr.eXe", "data.xp3", "patch.xp3"],
+      "encoding": "utf-16-le",
+      "external_tools": ["GARbro", "VNTextPatch", "krkrz-extract"],
+      "notes": "Scripts are `.ks` (KAG) or compiled `.scn` (KirikiriZ/FreeMote). Many modern builds support UTF-16LE/UTF-8; older KiriKiri2 builds may require CP932 or font substitution."
+    },
+    {
+      "id": "artemis",
+      "name": "Artemis Engine",
+      "family": "japanese-modern",
+      "adapter": "external:vntextpatch",
+      "extensions": [".pfs", ".ast", ".iet"],
+      "files": ["root.pfs"],
+      "encoding": "utf-8",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Lua-based `.ast` scripts inside `.pfs` archives. Generally UTF-8 friendly; watch for ruby/furigana tags and dialogue arrays."
+    },
+    {
+      "id": "bgi_ethornell",
+      "name": "BGI / Buriko General Interpreter (Ethornell)",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".arc", "._bp"],
+      "files": ["BGI.exe", "BGI.gdb", "sysgrp.arc", "data01000.arc"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Bytecode scripts without extension inside `.arc` packs. Classic CP932 encoding; verify Spanish diacritic glyph rendering at runtime."
+    },
+    {
+      "id": "catsystem2",
+      "name": "CatSystem2",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".int", ".cst", ".hg3", ".fes"],
+      "files": ["scene.int", "cs2.exe"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Compressed `.cst` scene scripts inside `.int` archives. VNTextPatch supports direct `.cst` extraction and re-injection."
+    },
+    {
+      "id": "siglus",
+      "name": "SiglusEngine (VisualArt's / Key)",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".pck", ".g00", ".omv"],
+      "files": ["Scene.pck", "Gameexe.dat", "SiglusEngine.exe"],
+      "encoding": "utf-16-le",
+      "external_tools": ["VNTextPatch", "SiglusExtract"],
+      "notes": "UTF-16LE strings inside `Scene.pck`. Often requires exe/DLL bypass or patch hook depending on version."
+    },
+    {
+      "id": "reallive",
+      "name": "RealLive (VisualArt's)",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".g00", ".nwk"],
+      "files": ["SEEN.TXT", "Gameexe.ini", "REALLIVE.EXE"],
+      "encoding": "cp932",
+      "external_tools": ["RLdev", "VNTextPatch"],
+      "notes": "Scripts stored in `SEEN.TXT` archive. RLdev or VNTextPatch handles disassembly/reassembly."
+    },
+    {
+      "id": "majiro",
+      "name": "Majiro Script Engine",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".arc", ".mjo", ".rc8", ".rct"],
+      "files": ["scenario.arc", "data.arc"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch", "MajiroTools"],
+      "notes": "Compiled `.mjo` bytecode inside `scenario.arc`."
+    },
+    {
+      "id": "softpal",
+      "name": "Softpal / Pal (ADVEngine)",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".pac", ".pgd"],
+      "files": ["TEXT.DAT", "SCRIPT.SRC", "PAL.dll"],
+      "encoding": "cp932",
+      "external_tools": ["VNTextPatch", "GARbro"],
+      "notes": "Strings in `TEXT.DAT` referenced by `SCRIPT.SRC`."
+    },
+    {
+      "id": "unity_vn",
+      "name": "Unity (Naninovel / Utage / AdvEngine)",
+      "family": "unity",
+      "adapter": "external:unity",
+      "extensions": [".assets", ".bundle"],
+      "files": ["UnityPlayer.dll", "GameAssembly.dll"],
+      "encoding": "utf-8",
+      "external_tools": ["AssetRipper", "UABEA", "BepInEx"],
+      "notes": "Check `_Data/StreamingAssets` and AssetBundles for Naninovel `.nani` scripts or Utage Excel/ScriptableObject tables."
+    },
+    {
+      "id": "rpgmaker_mv_mz",
+      "name": "RPG Maker MV / MZ",
+      "family": "html5-js",
+      "adapter": "builtin:rpgmaker_mv_mz",
+      "extensions": [".rpgmvp", ".png_"],
+      "directories": ["www/data", "data"],
+      "files": ["data/System.json", "www/data/System.json", "nw.exe"],
+      "encoding": "utf-8",
+      "external_tools": ["Translator++", "custom-json"],
+      "notes": "Supported natively by `builtin:rpgmaker_mv_mz` (extracts/re-injects `Map*.json`, `CommonEvents.json`, `Actors.json`, `System.json`). Clean UTF-8 support; preserve control codes like `\\N[1]`, `\\C[2]`, `\\V[3]`."
+    },
+    {
+      "id": "tyranobuilder",
+      "name": "TyranoBuilder / TyranoScript",
+      "family": "html5-js",
+      "adapter": "external:vntextpatch",
+      "extensions": [".ks"],
+      "directories": ["data/scenario"],
+      "files": ["tyrano/tyrano.js", "resources/app.asar"],
+      "encoding": "utf-8",
+      "external_tools": ["asar", "custom-ks"],
+      "notes": "Electron/NW.js packaged `.ks` scenario scripts. Unpack `app.asar` if archived."
+    },
+    {
+      "id": "nscripter",
+      "name": "NScripter / ONScripter",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".nsa", ".sar"],
+      "files": ["nscript.dat", "0.txt", "00.txt", "arc.nsa"],
+      "encoding": "cp932",
+      "external_tools": ["ONSlaught", "nscr-dec", "VNTextPatch"],
+      "notes": "`nscript.dat` is XOR-obfuscated (0x84) script text; `0.txt` is plaintext."
+    },
+    {
+      "id": "yuris",
+      "name": "YU-RIS Engine",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".ypf", ".ybn"],
+      "files": ["ysbin.ypf"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Compiled `.ybn` scripts inside `.ypf` archives."
+    },
+    {
+      "id": "qlie",
+      "name": "QLIE Engine",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".pack", ".s", ".b"],
+      "files": ["GameData/data0.pack"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Scenario `.s` files inside `.pack` archives."
+    },
+    {
+      "id": "nexas",
+      "name": "NeXAS (Giga)",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".pac", ".bin"],
+      "files": ["Script.pac", "Update.pac"],
+      "encoding": "cp932",
+      "external_tools": ["GARbro", "VNTextPatch"],
+      "notes": "Binary `.bin` script tables inside `Script.pac`."
+    },
+    {
+      "id": "livemaker",
+      "name": "LiveMaker",
+      "family": "japanese-classic",
+      "adapter": "external:vntextpatch",
+      "extensions": [".lsb", ".lpm", ".dat"],
+      "files": ["live.exe", "game.ext"],
+      "encoding": "cp932",
+      "external_tools": ["pylivemaker", "VNTextPatch"],
+      "notes": "`pylivemaker` handles `.lsb` extraction/re-injection cleanly."
+    },
+    {
+      "id": "wolfrpg",
+      "name": "WOLF RPG Editor",
+      "family": "japanese-indie",
+      "adapter": "external:wolfrpg",
+      "extensions": [".wolf", ".mps", ".dat"],
+      "files": ["Data.wolf", "Game.exe"],
+      "encoding": "cp932",
+      "external_tools": ["WolfTL", "UberWolf"],
+      "notes": "Extract `.wolf` archives with UberWolf and dump strings via WolfTL."
+    },
+    {
+      "id": "stack_overflow",
+      "name": "StackSoftwareSystem (Overflow)",
+      "family": "proprietary-classic",
+      "adapter": "custom:stack_overflow",
+      "extensions": [".cmp", ".sdll", ".mod"],
+      "files": ["MainSystem.dll", "PACK/SCRIPT.cmp", "PACK/GRAPHIC.cmp"],
+      "encoding": "cp932",
+      "external_tools": ["custom-python"],
+      "notes": "Proprietary engine used by Overflow (e.g., LOST M). Uses custom `.cmp` packs, CP932 with custom glyph mapping or Win32 proxy DLL for Spanish diacritics, and `{F0}`/`{F1}` name tokens."
+    }
+  ]
+}
