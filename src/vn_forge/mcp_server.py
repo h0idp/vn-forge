@@ -35,6 +35,7 @@ from .handoff import build_patch_manifest, build_rust_patcher
 from .locale_shim import build_locale_shim
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
+from .project import init_project
 from .re_tools import (
     assess_locale_compatibility,
     inspect_binary_headers,
@@ -49,6 +50,34 @@ from .validator import validate_document
 from .vndb import seed_glossary_from_vndb
 
 mcp = MCPServer("vn-forge")
+
+
+@mcp.tool()
+def init_project_tool(
+    project_dir: str,
+    title: str | None = None,
+    project_id: str | None = None,
+    source_game_dir: str | None = None,
+    copy_original: bool = True,
+    source_lang: str = "ja",
+    target_lang: str = "es-419",
+    vndb_query: str = "",
+) -> dict[str, Any]:
+    """Initialize a single-folder vn-forge workspace (`original/`, `work/`, `patched/`, `release/`, `vn-forge.json`, `AGENTS.md`).
+
+    If `source_game_dir` is provided and `copy_original=True`, copies the untouched game into `original/`
+    and immediately runs SHA-256 manifesting, engine fingerprinting, and Windows locale compatibility assessment.
+    """
+    return init_project(
+        project_dir=project_dir,
+        title=title,
+        project_id=project_id,
+        source_game_dir=source_game_dir,
+        copy_original=copy_original,
+        source_lang=source_lang,
+        target_lang=target_lang,
+        vndb_query=vndb_query,
+    )
 
 
 @mcp.tool()

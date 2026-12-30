@@ -21,7 +21,8 @@ You **do not** translate dialogue. Leave all linguistic adaptation to `vn-transl
 
 ## Phase 0: Discovery, Manifest & Extraction
 
-1. **Snapshot Source Integrity:** Call `build_source_manifest(source_dir, work_dir)` before touching anything else.
+0. **Project Bootstrap (Single-Folder Workflow):** If starting from a fresh project folder (no `vn-forge.json` yet), call `init_project_tool(project_dir, title=..., source_game_dir=..., copy_original=true, source_lang=..., target_lang=...)` to create `original/`, `work/`, `patched/`, `release/`, `vn-forge.json`, and `AGENTS.md` automatically. If `vn-forge.json` already exists, read its `paths` instead of asking the user to repeat paths.
+1. **Snapshot Source Integrity:** Call `build_source_manifest(source_dir, work_dir)` before touching anything else (already done automatically if `init_project_tool` indexed `original/`).
 2. **Fingerprint the Engine:** Call `detect_engine_tool(source_dir)`.
    - If a built-in adapter matches (`builtin:renpy`, `builtin:rpgmaker_mv_mz`, `builtin:json_passthrough`), proceed directly.
    - Call `get_engine_recipe_tool(engine_id)` and `check_external_tools_tool()` if an external CLI extractor is required (e.g., `VNTextPatch`, `GARbro`, `rpatool`/`unrpyc`, `pylivemaker`, `UberWolf`/`WolfTL`).

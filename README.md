@@ -4,7 +4,7 @@
 
 [Leer en español → `README.es.md`](README.es.md)
 
-`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **34 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), a **zero-Locale-Emulator Rust proxy DLL shim** (`shim/`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
+`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **35 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), a **zero-Locale-Emulator Rust proxy DLL shim** (`shim/`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
 
 > **Fiction-Neutral Policy:** `vn-forge` is designed for translating **works of fiction** faithfully (drama, mystery, horror, thriller, romance, psychological fiction, and 18+/eroge visual novels) without self-censorship, moralizing, or sanitizing dialogue.
 
@@ -48,7 +48,8 @@ vn-forge/
 │   ├── locale_shim.py           # Zero-Locale-Emulator `version.dll` proxy builder & INI presets
 │   ├── locales.py               # BCP-47 locale resolver, RTL detection & script-residue regexes
 │   ├── manifest.py              # Read-only SHA-256 source integrity manifest
-│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (34 tools)
+│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (35 tools)
+│   ├── project.py               # Single-folder workspace bootstrapper (`vn-forge init`)
 │   ├── re_tools.py              # Magic bytes/entropy/XOR, PE32/64 imports & encoding scanners
 │   ├── schemas.py               # Pydantic data contracts
 │   ├── state.py                 # Persistent `run-state.json` tracker

@@ -35,7 +35,7 @@ jobs:
 
       - name: Verify MCP server tool registration
         run: |
-          uv run python -c "import asyncio; from vn_forge import mcp_server; tools = asyncio.run(mcp_server.mcp.list_tools()); print('MCP tools:', len(tools)); assert len(tools) >= 34"
+          uv run python -c "import asyncio; from vn_forge import mcp_server; tools = asyncio.run(mcp_server.mcp.list_tools()); print('MCP tools:', len(tools)); assert len(tools) >= 35"
 
   rust-patcher:
     name: Rust GUI Patcher (Windows)

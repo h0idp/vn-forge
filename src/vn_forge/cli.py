@@ -14,6 +14,7 @@ from .handoff import build_rust_patcher
 from .locale_shim import build_locale_shim
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
+from .project import init_project
 from .re_tools import (
     assess_locale_compatibility,
     inspect_binary_headers,
@@ -35,6 +36,16 @@ def main(argv: list[str] | None = None) -> int:
         description="Engine-agnostic visual novel localization CLI & MCP pipeline.",
     )
     sub = parser.add_subparsers(dest="command", required=True)
+
+    p_init = sub.add_parser("init", help="Initialize a single-folder vn-forge project (`original/`, `work/`, `patched/`, `release/`).")
+    p_init.add_argument("project_dir")
+    p_init.add_argument("--title", default=None, help="Game title (defaults to folder name).")
+    p_init.add_argument("--project-id", default=None, help="Optional project slug.")
+    p_init.add_argument("--source-game-dir", default=None, help="Optional path to untouched game folder to copy into original/.")
+    p_init.add_argument("--no-copy", action="store_true", help="Reference --source-game-dir in place instead of copying into original/.")
+    p_init.add_argument("--source-lang", default="ja")
+    p_init.add_argument("--target-lang", default="es-419")
+    p_init.add_argument("--vndb", default="", help="Optional VNDB title or ID (e.g. v1234).")
 
     p_det = sub.add_parser("detect", help="Fingerprint a visual novel directory.")
     p_det.add_argument("game_dir")
@@ -116,7 +127,19 @@ def main(argv: list[str] | None = None) -> int:
 
     args = parser.parse_args(argv)
 
-    if args.command == "detect":
+    if args.command == "init":
+        res = init_project(
+            project_dir=args.project_dir,
+            title=args.title,
+            project_id=args.project_id,
+            source_game_dir=args.source_game_dir,
+            copy_original=not args.no_copy,
+            source_lang=args.source_lang,
+            target_lang=args.target_lang,
+            vndb_query=args.vndb,
+        )
+        _print_json(res)
+    elif args.command == "detect":
         _print_json(detect_engine(args.game_dir))
     elif args.command == "manifest":
         res = build_manifest(args.source_dir, args.output)
