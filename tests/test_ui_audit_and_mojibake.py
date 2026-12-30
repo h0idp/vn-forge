@@ -12,7 +12,7 @@ from vn_forge import mcp_server
 from vn_forge.handoff import build_patch_manifest
 from vn_forge.locale_shim import render_shim_ini, write_shim_config
 from vn_forge.project import init_project
-from vn_forge.smoke_test import detect_mojibake
+from vn_forge.smoke_test import _encode_png_rgba, detect_mojibake
 from vn_forge.state import load_state
 from vn_forge.ui_audit import audit_ui_assets
 
@@ -164,3 +164,66 @@ def test_mcp_exposes_audit_ui_assets_tool() -> None:
     names = {t.name for t in tools}
     assert "audit_ui_assets_tool" in names
     assert len(tools) >= 37
+
+
+def test_ui_audit_detects_script_referenced_groups_coupled_strings_and_margin_risk(tmp_path: Path) -> None:
+    orig = tmp_path / "original"
+    unpacked = tmp_path / "work" / "unpacked"
+    (unpacked / "scenario").mkdir(parents=True)
+    (unpacked / "system").mkdir(parents=True)
+    (unpacked / "fgimage").mkdir(parents=True)
+    orig.mkdir()
+
+    # Config screen uses abbreviated filename `c_back` (no "config" in filename) + `_P.png` + `.MA`
+    (unpacked / "scenario" / "config.ks").write_text(
+        '[image storage="c_back" layer=base]\n', encoding="utf-8"
+    )
+    (unpacked / "fgimage" / "c_back.bmp").write_bytes(b"BM_BASE")
+    (unpacked / "fgimage" / "c_back_P.png").write_bytes(b"\x89PNG_HOVER")
+    (unpacked / "fgimage" / "c_back.MA").write_bytes(b"MAP_DATA")
+    (unpacked / "fgimage" / "skip_bot.bmp").write_bytes(b"BM_BTN")
+
+    # Dialogue textbox with marginr=0 alongside overlaid HUD button `skip_bot.bmp`
+    (unpacked / "scenario" / "define.ks").write_text(
+        '[position layer=message0 frame="ME_WIN" left=0 top=381 width=640 height=89 marginl=18 marginr=0]\n',
+        encoding="utf-8",
+    )
+
+    # Coupled UI sentinel string `(未設定)` defined in MainWindow.tjs and compared in loadgame.ks
+    (unpacked / "system" / "MainWindow.tjs").write_text(
+        'function getBookMarkPageName(n) { return "(未設定)"; }\n', encoding="utf-8"
+    )
+    (unpacked / "scenario" / "loadgame.ks").write_text(
+        "[if exp=\"kag.getBookMarkPageName(n) != '(未設定)'\"]\n", encoding="utf-8"
+    )
+
+    rep = audit_ui_assets(unpacked, original_dir=orig)
+
+    # 1. Script-referenced `c_back` discovered and grouped with `_P.png` and `.MA`
+    cfg_imgs = rep["ui_image_candidates_by_category"].get("config_options", [])
+    assert "fgimage/c_back.bmp" in cfg_imgs
+    assert "fgimage/c_back_P.png" in cfg_imgs
+    groups = {g["group"]: g["assets"] for g in rep["ui_image_groups"]}
+    assert "c_back" in groups
+    assert set(groups["c_back"]) == {"fgimage/c_back.MA", "fgimage/c_back.bmp", "fgimage/c_back_P.png"}
+
+    # 2. Coupled UI sentinel detected with both definition and comparison files
+    coupled = {c["literal"]: c for c in rep["coupled_ui_strings"]}
+    assert "(未設定)" in coupled
+    assert "scenario/loadgame.ks" in coupled["(未設定)"]["compared_in"]
+    assert "system/MainWindow.tjs" in coupled["(未設定)"]["defined_in"]
+
+    # 3. Textbox marginr=0 + HUD button overlap detected
+    assert len(rep["textbox_layout_hints"]) == 1
+    assert rep["textbox_layout_hints"][0]["marginr"] == 0
+    assert "fgimage/skip_bot.bmp" in rep["hud_buttons_detected"]
+    assert any("marginr" in r for r in rep["recommendations"])
+
+
+def test_pure_python_png_encoder_produces_valid_png() -> None:
+    rgba = bytes([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255])
+    png = _encode_png_rgba(2, 2, rgba)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n")
+    assert b"IHDR" in png
+    assert b"IDAT" in png
+    assert png.endswith(b"IEND\xaeB`\x82")

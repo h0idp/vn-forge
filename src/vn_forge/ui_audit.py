@@ -1,10 +1,15 @@
-"""Deterministic UI text & graphical menu asset auditor (`audit_ui_assets` / `audit_ui_assets_tool`).
+"""Deterministic UI text, coupled-string, textbox-margin & graphical menu asset auditor.
 
-Prevents two common localization blind spots:
+Prevents four common localization blind spots:
 1. System UI scripts left untranslated (e.g. KiriKiri `Menus.tjs`, `YesNoDialog.tjs`, `Config.tjs`,
-   Ren'Py `screens.rpy`/`gui.rpy`, RPG Maker `System.json`).
-2. Graphical menu buttons/screens (`title.bmp`, `submenu.bmp`, `config*`, `save*`, `load*`, `gallery*`)
-   silently ignored instead of surfaced to the user at the Single User Checkpoint.
+   `MainWindow.tjs`, Ren'Py `screens.rpy`/`gui.rpy`, RPG Maker `System.json`).
+2. Coupled UI sentinel strings compared in logic scripts (e.g. `kag.getBookMarkPageName(n) != '(未設定)'`)
+   that break save/load slots if only one side is translated or skipped.
+3. Graphical menu buttons/screens with abbreviated filenames (`c_back.bmp`, `c_back_P.png`, `gallery_p.png`)
+   referenced from UI scripts (`config.ks`, `gallery.ks`, `loadgame.ks`) — grouped with all companion
+   hover/pressed/mask layers (`_p`, `_P`, `.MA`) so states are never edited out of sync.
+4. Full-width dialogue textboxes (`marginr=0`) combined with overlaid HUD buttons (`skip_bot`, `q_save_bot`)
+   that cause translated text to render behind right-side buttons.
 """
 
 from __future__ import annotations
@@ -20,6 +25,7 @@ from .re_tools import inspect_pe_imports
 
 UI_SCRIPT_EXTS = {".tjs", ".ks", ".rpy", ".json", ".ini", ".txt", ".xml", ".lua", ".nut", ".scr"}
 UI_IMAGE_EXTS = {".png", ".bmp", ".jpg", ".jpeg", ".tlg", ".webp", ".dds", ".tga", ".cgd", ".texb"}
+UI_COMPANION_EXTS = {".ma", ".asd"}
 
 UI_SCRIPT_HINTS = (
     "menu",
@@ -42,15 +48,20 @@ UI_SCRIPT_HINTS = (
     "history",
     "backlog",
     "mainwindow",
+    "first",
+    "omake",
+    "define",
 )
 
 UI_IMAGE_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
     ("title_screen", ("title", "start", "logo", "exit")),
     ("save_load", ("save", "load", "bookmark", "q_save", "q_load")),
-    ("config_options", ("config", "option", "setting", "volume", "voice")),
-    ("menus_buttons", ("menu", "submenu", "btn", "button", "sys", "dialog", "yesno", "popup", "window")),
+    ("config_options", ("config", "option", "setting", "volume", "voice", "c_back", "csub_back")),
+    ("menus_buttons", ("menu", "submenu", "btn", "button", "bot", "sys", "dialog", "yesno", "popup", "window", "me_win")),
     ("gallery_extras", ("gallery", "omake", "extra", "cg", "replay", "scene", "music", "bgm")),
 ]
+
+HUD_BUTTON_HINTS = ("skip_bot", "q_save", "q_load", "history_bot", "auto_bot", "hide_bot", "me_win2")
 
 WIN32_MENU_APIS = {
     "InsertMenuA",
@@ -63,10 +74,23 @@ WIN32_MENU_APIS = {
 }
 
 QUOTED_LITERAL_RE = re.compile(r'"([^"\\\r\n]{1,120})"|\'([^\'\\\r\n]{1,120})\'')
+COUPLED_COMPARE_RE = re.compile(
+    r"(?:==|!=|===|!==)\s*(?:\"([^\"\\\r\n]{1,80})\"|'([^'\\\r\n]{1,80})')"
+)
+SCRIPT_STORAGE_REF_RE = re.compile(
+    r"\b(?:storage|graphic|frame|normal|over|on|off|clickse|enterse|mapimage|mapaction)\s*=\s*[\"']?([A-Za-z0-9_.\-/]+)[\"']?",
+    re.IGNORECASE,
+)
+SCRIPT_IMG_LITERAL_RE = re.compile(
+    r"[\"']([A-Za-z0-9_.\-/]+\.(?:png|bmp|jpg|jpeg|webp|tlg|ma))[\"']",
+    re.IGNORECASE,
+)
+KAG_POSITION_RE = re.compile(r"\[position\b([^\]]+)\]", re.IGNORECASE)
 NON_ASCII_SCRIPT_RE = re.compile(
     r"[\u3040-\u30ff\u4e00-\u9fff\uac00-\ud7af\u0400-\u04ff\u0600-\u06ff\u0900-\u097f]"
 )
 COMMENT_LINE_RE = re.compile(r"^\s*(?://|;|#|/\*|\*)")
+STATE_SUFFIX_RE = re.compile(r"(?:_p|_over|_on|_off|_hover|_active|_down|_click|_mask|_a)$", re.IGNORECASE)
 
 
 def _decode_script_text(raw: bytes) -> str:
@@ -82,35 +106,121 @@ def _decode_script_text(raw: bytes) -> str:
         return raw.decode("cp932", errors="replace")
 
 
-def _extract_non_ascii_literals(text: str, max_samples: int = 8) -> tuple[int, list[str]]:
-    """Count non-comment quoted string literals containing non-ASCII script characters."""
+def _extract_non_ascii_literals(text: str, max_samples: int = 12) -> tuple[int, list[str], set[str]]:
+    """Return `(count, samples, all_unique_literals)` of non-comment quoted non-ASCII literals."""
     count = 0
     samples: list[str] = []
     seen: set[str] = set()
     for line in text.splitlines():
         if COMMENT_LINE_RE.match(line):
             continue
-        # Strip inline // comments cautiously (skip URLs)
         code_part = re.sub(r"(?<!:)//.*$", "", line)
         for m in QUOTED_LITERAL_RE.finditer(code_part):
             lit = m.group(1) if m.group(1) is not None else m.group(2)
             if not lit or not NON_ASCII_SCRIPT_RE.search(lit):
                 continue
             count += 1
-            if lit not in seen and len(samples) < max_samples:
+            if lit not in seen:
                 seen.add(lit)
-                samples.append(lit[:80])
-    return count, samples
+                if len(samples) < max_samples:
+                    samples.append(lit[:80])
+    return count, samples, seen
+
+
+def _extract_compared_non_ascii_literals(text: str) -> set[str]:
+    """Return non-ASCII string literals used in `==` / `!=` comparisons in script logic."""
+    found: set[str] = set()
+    for line in text.splitlines():
+        if COMMENT_LINE_RE.match(line):
+            continue
+        code_part = re.sub(r"(?<!:)//.*$", "", line)
+        for m in COUPLED_COMPARE_RE.finditer(code_part):
+            lit = m.group(1) if m.group(1) is not None else m.group(2)
+            if lit and NON_ASCII_SCRIPT_RE.search(lit):
+                found.add(lit)
+    return found
+
+
+def _extract_script_image_refs(text: str) -> set[str]:
+    """Extract normalized lowercase stems referenced by `storage=`/`graphic=`/`frame=` or image literals."""
+    refs: set[str] = set()
+    for line in text.splitlines():
+        if COMMENT_LINE_RE.match(line):
+            continue
+        for m in SCRIPT_STORAGE_REF_RE.finditer(line):
+            tok = m.group(1).strip()
+            if not tok or tok.startswith(("%", "&")):
+                continue
+            stem = Path(tok).stem.lower()
+            if len(stem) >= 2 and not stem.endswith((".ks", ".tjs", ".wav", ".ogg", ".mpg")):
+                refs.add(stem)
+        for m in SCRIPT_IMG_LITERAL_RE.finditer(line):
+            tok = m.group(1).strip()
+            if tok:
+                refs.add(Path(tok).stem.lower())
+    return refs
+
+
+def _extract_textbox_layout_hints(rel: str, text: str) -> list[dict[str, Any]]:
+    """Detect KiriKiri `[position layer=message...]` definitions with `marginr=0` on wide layers."""
+    hints: list[dict[str, Any]] = []
+    for li, line in enumerate(text.splitlines(), 1):
+        if COMMENT_LINE_RE.match(line):
+            continue
+        for m in KAG_POSITION_RE.finditer(line):
+            attrs = m.group(1)
+            if not re.search(r"\blayer\s*=\s*message0\b", attrs, re.IGNORECASE):
+                continue
+            w_m = re.search(r"\bwidth\s*=\s*(\d+)", attrs, re.IGNORECASE)
+            mr_m = re.search(r"\bmarginr\s*=\s*(\d+)", attrs, re.IGNORECASE)
+            ml_m = re.search(r"\bmarginl\s*=\s*(\d+)", attrs, re.IGNORECASE)
+            if w_m and mr_m:
+                width = int(w_m.group(1))
+                marginr = int(mr_m.group(1))
+                marginl = int(ml_m.group(1)) if ml_m else 0
+                if width >= 500 and marginr <= 16:
+                    hints.append(
+                        {
+                            "file": rel,
+                            "line": li,
+                            "layer": "message0",
+                            "width": width,
+                            "marginl": marginl,
+                            "marginr": marginr,
+                            "risk": "zero_or_tiny_right_margin",
+                        }
+                    )
+    return hints
+
+
+def _normalize_group_stem(rel_path: str) -> str:
+    """Normalize `fgimage/c_back_P.png` and `fgimage/c_back.MA` -> `c_back`."""
+    tail = rel_path.split(">")[-1]
+    stem = Path(tail).stem.lower()
+    return STATE_SUFFIX_RE.sub("", stem) or stem
 
 
 def _categorize_ui_image(rel_path: str) -> str | None:
-    low = rel_path.lower()
-    name = low.rsplit("/", 1)[-1]
+    tail = rel_path.split(">")[-1].lower()
+    name = tail.rsplit("/", 1)[-1]
     stem = name.rsplit(".", 1)[0]
     for category, keywords in UI_IMAGE_CATEGORIES:
         if any(kw in stem for kw in keywords):
             return category
     return None
+
+
+def _category_from_script_name(script_rel: str) -> str:
+    low = script_rel.lower()
+    if any(k in low for k in ("config", "option")):
+        return "config_options"
+    if any(k in low for k in ("gallery", "omake", "cg", "seen", "replay")):
+        return "gallery_extras"
+    if any(k in low for k in ("save", "load")):
+        return "save_load"
+    if any(k in low for k in ("title", "first")):
+        return "title_screen"
+    return "menus_buttons"
 
 
 def _peek_xp3_entries(xp3_path: Path, max_entries: int = 20000) -> list[str]:
@@ -125,7 +235,6 @@ def _peek_xp3_entries(xp3_path: Path, max_entries: int = 20000) -> list[str]:
                 return []
             idx_off = struct.unpack_from("<Q", head, 11)[0]
             if idx_off == 0 or idx_off >= size:
-                # Some XP3 v2 archives have an extra 0x17 header with index offset at 0x20
                 if size > 40:
                     f.seek(0)
                     head2 = f.read(48)
@@ -212,15 +321,7 @@ def audit_ui_assets(
     work_dir: str | Path | None = None,
     max_image_samples: int = 40,
 ) -> dict[str, Any]:
-    """Audit system UI scripts, Win32 menu APIs, and graphical menu image candidates.
-
-    - Scans `scan_dir` (e.g. `work/unpacked/` or `original/`) for system/UI scripts containing
-      translatable non-ASCII string literals (like `Menus.tjs`, `YesNoDialog.tjs`, `screens.rpy`).
-    - Cross-checks against `work/scripts.json` (if `work_dir` is given) to flag UI scripts that
-      were accidentally skipped during extraction.
-    - Discovers graphical UI/menu images both on disk and inside KiriKiri `.xp3` archives so the
-      translator checkpoint can explicitly ask the user whether to localize menu graphics.
-    """
+    """Audit system UI scripts, coupled sentinel strings, textbox margins, Win32 menu APIs, and grouped UI images."""
     sroot = Path(scan_dir).resolve()
     if not sroot.is_dir():
         raise FileNotFoundError(f"Scan directory not found: {sroot}")
@@ -234,25 +335,54 @@ def audit_ui_assets(
     ui_images_by_cat: dict[str, list[str]] = {}
     seen_images: set[str] = set()
 
-    def _record_image(rel: str) -> None:
+    all_assets_by_group: dict[str, list[str]] = {}
+    script_ref_categories: dict[str, str] = {}
+
+    literals_by_script: dict[str, set[str]] = {}
+    compared_literals_by_script: dict[str, set[str]] = {}
+    textbox_layout_hints: list[dict[str, Any]] = []
+    hud_buttons_detected: list[str] = []
+
+    def _index_asset(rel: str) -> None:
         norm = rel.replace("\\", "/")
+        # Avoid duplicate `archive.xp3>rel` entries when `rel` is already unpacked in `scan_dir`
+        if ">" in norm:
+            inner = norm.split(">", 1)[1]
+            if (sroot / inner).is_file():
+                return
+        gstem = _normalize_group_stem(norm)
+        lst = all_assets_by_group.setdefault(gstem, [])
+        if norm not in lst:
+            lst.append(norm)
+        tail_low = norm.split(">")[-1].lower()
+        if any(h in tail_low for h in HUD_BUTTON_HINTS) and norm not in hud_buttons_detected:
+            hud_buttons_detected.append(norm)
+
+    def _record_image(rel: str, forced_category: str | None = None) -> None:
+        norm = rel.replace("\\", "/")
+        if ">" in norm:
+            inner = norm.split(">", 1)[1]
+            if (sroot / inner).is_file():
+                return
         if norm in seen_images:
             return
-        cat = _categorize_ui_image(norm)
+        cat = forced_category or _categorize_ui_image(norm)
         if cat is None:
             return
         seen_images.add(norm)
         ui_images_by_cat.setdefault(cat, []).append(norm)
 
-    # 1. Walk `scan_dir` for UI scripts and loose UI images
+    # 1. Walk `scan_dir` for UI scripts, coupled strings, textbox margins, and loose UI images
     for path in sorted(sroot.rglob("*")):
         if not path.is_file():
             continue
         rel = path.relative_to(sroot).as_posix()
         ext = path.suffix.lower()
 
-        if ext in UI_IMAGE_EXTS:
-            _record_image(rel)
+        if ext in UI_IMAGE_EXTS or ext in UI_COMPANION_EXTS:
+            _index_asset(rel)
+            if ext in UI_IMAGE_EXTS:
+                _record_image(rel)
             continue
 
         if ext not in UI_SCRIPT_EXTS:
@@ -272,11 +402,24 @@ def audit_ui_assets(
 
         raw = path.read_bytes()
         text = _decode_script_text(raw)
-        lit_count, samples = _extract_non_ascii_literals(text)
+
+        script_cat = _category_from_script_name(rel)
+        for ref_stem in _extract_script_image_refs(text):
+            gref = STATE_SUFFIX_RE.sub("", ref_stem) or ref_stem
+            script_ref_categories.setdefault(gref, script_cat)
+
+        textbox_layout_hints.extend(_extract_textbox_layout_hints(rel, text))
+
+        cmp_lits = _extract_compared_non_ascii_literals(text)
+        if cmp_lits:
+            compared_literals_by_script[rel] = cmp_lits
+
+        lit_count, samples, all_lits = _extract_non_ascii_literals(text)
+        if all_lits:
+            literals_by_script[rel] = all_lits
         if lit_count == 0:
             continue
 
-        # Check coverage against `work/scripts.json` if available
         covered_samples = sum(1 for s in samples if s in extracted_originals)
         in_scripts = (
             (low_rel in extracted_files)
@@ -304,16 +447,21 @@ def audit_ui_assets(
             if not p.is_file():
                 continue
             ext = p.suffix.lower()
-            if ext in UI_IMAGE_EXTS:
-                _record_image(p.name)
+            if ext in UI_IMAGE_EXTS or ext in UI_COMPANION_EXTS:
+                _index_asset(p.name)
+                if ext in UI_IMAGE_EXTS:
+                    _record_image(p.name)
             elif ext == ".xp3":
                 entries = _peek_xp3_entries(p)
                 if entries:
                     xp3_archives_inspected.append(p.name)
                     for item in entries:
                         iext = Path(item).suffix.lower()
-                        if iext in UI_IMAGE_EXTS:
-                            _record_image(f"{p.name}>{item}")
+                        if iext in UI_IMAGE_EXTS or iext in UI_COMPANION_EXTS:
+                            full_ref = f"{p.name}>{item}"
+                            _index_asset(full_ref)
+                            if iext in UI_IMAGE_EXTS:
+                                _record_image(full_ref)
                         elif iext == ".tjs" and any(
                             h in Path(item).stem.lower() for h in ("menu", "yesno", "config", "dialog")
                         ):
@@ -327,6 +475,56 @@ def audit_ui_assets(
                 except Exception:
                     pass
 
+    # 3. Promote script-referenced image groups (e.g. `config.ks` -> `c_back.bmp` + `c_back_P.png` + `c_back.MA`)
+    for gstem, cat in script_ref_categories.items():
+        for asset in all_assets_by_group.get(gstem, []):
+            if Path(asset.split(">")[-1]).suffix.lower() in UI_IMAGE_EXTS:
+                _record_image(asset, forced_category=cat)
+
+    ui_image_groups: list[dict[str, Any]] = []
+    seen_groups: set[str] = set()
+    for cat, items in sorted(ui_images_by_cat.items()):
+        for item in items:
+            gstem = _normalize_group_stem(item)
+            if gstem in seen_groups:
+                continue
+            seen_groups.add(gstem)
+            members = sorted(all_assets_by_group.get(gstem, [item]))
+            has_overlay_or_map = any(
+                Path(m.split(">")[-1]).suffix.lower() in UI_COMPANION_EXTS
+                or bool(STATE_SUFFIX_RE.search(Path(m.split(">")[-1]).stem))
+                for m in members
+            )
+            if len(members) > 1 or has_overlay_or_map:
+                ui_image_groups.append(
+                    {
+                        "group": gstem,
+                        "category": cat,
+                        "assets": members,
+                    }
+                )
+
+    # 4. Build coupled UI sentinel string report (strings compared with `==`/`!=` in logic scripts)
+    coupled_ui_strings: list[dict[str, Any]] = []
+    all_compared: dict[str, list[str]] = {}
+    for srel, lits in compared_literals_by_script.items():
+        for lit in lits:
+            all_compared.setdefault(lit, []).append(srel)
+    for lit, cmp_files in sorted(all_compared.items()):
+        def_files = sorted(
+            srel
+            for srel, lits in literals_by_script.items()
+            if lit in lits and srel not in cmp_files
+        )
+        coupled_ui_strings.append(
+            {
+                "literal": lit,
+                "compared_in": sorted(cmp_files),
+                "defined_in": def_files,
+                "appears_extracted": (lit in extracted_originals) if extracted_originals else None,
+            }
+        )
+
     total_ui_images = sum(len(v) for v in ui_images_by_cat.values())
     capped_images = {k: sorted(v)[:max_image_samples] for k, v in sorted(ui_images_by_cat.items())}
 
@@ -336,6 +534,18 @@ def audit_ui_assets(
         recommendations.append(
             f"Extract missing system/UI scripts into work/scripts.json before Phase 1 checkpoint: {names}."
         )
+    if coupled_ui_strings:
+        sample_lit = coupled_ui_strings[0]["literal"]
+        recommendations.append(
+            f"Coupled UI sentinel string(s) detected (e.g. {sample_lit!r} compared in logic scripts). "
+            "Translate BOTH the definition script and every comparison script in lockstep so save/load logic does not break."
+        )
+    if textbox_layout_hints and hud_buttons_detected:
+        recommendations.append(
+            "Full-width dialogue box with `marginr=0` detected alongside overlaid HUD buttons "
+            f"({', '.join(Path(b.split('>')[-1]).name for b in hud_buttons_detected[:4])}). "
+            "Increase `marginr` (or enforce per-line visual wrapping) so translated dialogue never renders behind HUD buttons."
+        )
     if win32_menu_apis:
         recommendations.append(
             "Native Win32 ANSI menu APIs detected ("
@@ -344,7 +554,8 @@ def audit_ui_assets(
         )
     if total_ui_images > 0:
         recommendations.append(
-            f"Detected {total_ui_images} graphical UI/menu image candidate(s). Present these to the user at the Phase 1 checkpoint to confirm whether to keep original menu graphics or localize them."
+            f"Detected {total_ui_images} graphical UI/menu image candidate(s) across {len(ui_image_groups)} multi-state group(s). "
+            "Present these at the Phase 1 checkpoint; if localized, update ALL companion states (`_p.png`/`.MA`) cleanly without stamping flat boxes over original art."
         )
     if not recommendations:
         recommendations.append("No missed UI scripts or unaddressed Win32 menu hazards detected.")
@@ -356,8 +567,12 @@ def audit_ui_assets(
         "system_ui_scripts": system_ui_scripts,
         "missing_from_scripts_json_count": len(missing_from_scripts_json),
         "missing_from_scripts_json": missing_from_scripts_json,
+        "coupled_ui_strings": coupled_ui_strings,
+        "textbox_layout_hints": textbox_layout_hints,
+        "hud_buttons_detected": hud_buttons_detected[:20],
         "ui_image_candidates_count": total_ui_images,
         "ui_image_candidates_by_category": capped_images,
+        "ui_image_groups": ui_image_groups[:max_image_samples],
         "xp3_archives_inspected": xp3_archives_inspected,
         "xp3_system_scripts": xp3_system_scripts,
         "win32_menu_apis_detected": sorted(win32_menu_apis),

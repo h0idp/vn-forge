@@ -498,13 +498,15 @@ def smoke_test_game_tool(
     work_dir: str | None = None,
     exe_name: str | None = None,
     wait_s: float = 5.0,
+    capture_screenshot: bool = True,
 ) -> dict[str, Any]:
-    """MANDATORY Phase 4 gate: launch the patched game natively (NO Locale Emulator), detect crashes, Win32 error dialogs, and newly written exception logs (e.g. KiriKiri `*.console.log`, Ren'Py `traceback.txt`)."""
+    """MANDATORY Phase 4 gate: launch the patched game natively (NO Locale Emulator), capture a visual QA screenshot (`work/smoke_screenshot.png`), and detect crashes, Win32 error dialogs, menu/title mojibake, and exception logs."""
     return smoke_test_game(
         patched_dir=patched_dir,
         exe_name=exe_name,
         wait_s=wait_s,
         work_dir=work_dir,
+        capture_screenshot=capture_screenshot,
     )
 
 

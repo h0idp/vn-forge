@@ -10,9 +10,11 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 from typing import Any
 
@@ -213,6 +215,104 @@ def _inspect_windows_for_pid(pid: int) -> list[dict[str, Any]]:
     return found
 
 
+def _encode_png_rgba(width: int, height: int, rgba: bytes) -> bytes:
+    """Minimal pure-Python RGBA -> PNG encoder (zero external image dependencies)."""
+    def _chunk(ctype: bytes, payload: bytes) -> bytes:
+        crc = zlib.crc32(ctype + payload) & 0xFFFFFFFF
+        return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", crc)
+
+    stride = width * 4
+    raw_rows = bytearray()
+    for y in range(height):
+        raw_rows.append(0)
+        start = y * stride
+        raw_rows.extend(rgba[start : start + stride])
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(raw_rows), level=6)
+    return b"\x89PNG\r\n\x1a\n" + _chunk(b"IHDR", ihdr) + _chunk(b"IDAT", idat) + _chunk(b"IEND", b"")
+
+
+def _capture_window_png(hwnd: int, out_path: Path) -> bool:
+    """Capture a visible Win32 window to PNG via PrintWindow/BitBlt (pure ctypes, Windows only)."""
+    if sys.platform != "win32" or hwnd <= 0:
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        gdi32 = ctypes.windll.gdi32
+
+        rect = wintypes.RECT()
+        if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+            return False
+        width = rect.right - rect.left
+        height = rect.bottom - rect.top
+        if width <= 16 or height <= 16 or width > 4096 or height > 4096:
+            return False
+
+        hdc_win = user32.GetWindowDC(hwnd)
+        if not hdc_win:
+            return False
+        hdc_mem = gdi32.CreateCompatibleDC(hdc_win)
+        hbmp = gdi32.CreateCompatibleBitmap(hdc_win, width, height)
+        old_obj = gdi32.SelectObject(hdc_mem, hbmp)
+
+        try:
+            ok = user32.PrintWindow(hwnd, hdc_mem, 2)
+            if not ok:
+                ok = user32.PrintWindow(hwnd, hdc_mem, 0)
+            if not ok:
+                gdi32.BitBlt(hdc_mem, 0, 0, width, height, hdc_win, 0, 0, 0x00CC0020)
+
+            class BITMAPINFOHEADER(ctypes.Structure):
+                _fields_ = [
+                    ("biSize", wintypes.DWORD),
+                    ("biWidth", wintypes.LONG),
+                    ("biHeight", wintypes.LONG),
+                    ("biPlanes", wintypes.WORD),
+                    ("biBitCount", wintypes.WORD),
+                    ("biCompression", wintypes.DWORD),
+                    ("biSizeImage", wintypes.DWORD),
+                    ("biXPelsPerMeter", wintypes.LONG),
+                    ("biYPelsPerMeter", wintypes.LONG),
+                    ("biClrUsed", wintypes.DWORD),
+                    ("biClrImportant", wintypes.DWORD),
+                ]
+
+            bmi = BITMAPINFOHEADER()
+            bmi.biSize = ctypes.sizeof(BITMAPINFOHEADER)
+            bmi.biWidth = width
+            bmi.biHeight = -height
+            bmi.biPlanes = 1
+            bmi.biBitCount = 32
+            bmi.biCompression = 0
+
+            buf = ctypes.create_string_buffer(width * height * 4)
+            lines = gdi32.GetDIBits(hdc_mem, hbmp, 0, height, buf, ctypes.byref(bmi), 0)
+            if lines <= 0:
+                return False
+
+            bgra = buf.raw
+            rgba = bytearray(len(bgra))
+            rgba[0::4] = bgra[2::4]
+            rgba[1::4] = bgra[1::4]
+            rgba[2::4] = bgra[0::4]
+            rgba[3::4] = b"\xff" * (width * height)
+
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_bytes(_encode_png_rgba(width, height, bytes(rgba)))
+            return True
+        finally:
+            gdi32.SelectObject(hdc_mem, old_obj)
+            gdi32.DeleteObject(hbmp)
+            gdi32.DeleteDC(hdc_mem)
+            user32.ReleaseDC(hwnd, hdc_win)
+    except Exception:
+        return False
+
+
 def _terminate_process_tree(proc: subprocess.Popen[Any]) -> None:
     if proc.poll() is not None:
         return
@@ -234,6 +334,7 @@ def run_launch_smoke_test(
     patched_dir: str | Path,
     exe_path: str | Path | None = None,
     wait_seconds: float = 5.0,
+    screenshot_path: str | Path | None = None,
 ) -> dict[str, Any]:
     """Launch the patched game natively (without Locale Emulator) and verify it boots cleanly."""
     root = Path(patched_dir).resolve()
@@ -272,6 +373,7 @@ def run_launch_smoke_test(
     exit_code: int | None = None
     windows_seen: list[dict[str, Any]] = []
     error_dialogs: list[dict[str, Any]] = []
+    saved_screenshot: str | None = None
 
     deadline = time.monotonic() + wait_s
     while time.monotonic() < deadline:
@@ -288,6 +390,16 @@ def run_launch_smoke_test(
                 error_dialogs = errs
                 break
         time.sleep(0.35)
+
+    if screenshot_path is not None and not exited_early and windows_seen:
+        primary_win = next((w for w in windows_seen if not w["is_error_dialog"]), windows_seen[0])
+        try:
+            hwnd_int = int(primary_win["hwnd"], 16)
+            shot_out = Path(screenshot_path).resolve()
+            if _capture_window_png(hwnd_int, shot_out):
+                saved_screenshot = str(shot_out)
+        except Exception:
+            pass
 
     _terminate_process_tree(proc)
     time.sleep(0.25)
@@ -346,6 +458,7 @@ def run_launch_smoke_test(
         "windows_detected": windows_seen,
         "menu_items": all_menu_items,
         "mojibake_findings": mojibake_findings,
+        "screenshot_path": saved_screenshot,
         "error_dialogs": error_dialogs,
         "updated_logs": updated_logs,
         "log_errors": log_errors,
@@ -363,11 +476,13 @@ def smoke_test_game(
     exe_name: str | None = None,
     wait_s: float = 5.0,
     work_dir: str | Path | None = None,
+    capture_screenshot: bool = True,
 ) -> dict[str, Any]:
     """MCP/CLI entry point for native Windows launch smoke test with persistent `run-state.json` tracking."""
     root = Path(patched_dir).resolve()
     exe_path = (root / exe_name).resolve() if exe_name else None
-    res = run_launch_smoke_test(root, exe_path=exe_path, wait_seconds=wait_s)
+    shot_path = (Path(work_dir).resolve() / "smoke_screenshot.png") if (work_dir and capture_screenshot) else None
+    res = run_launch_smoke_test(root, exe_path=exe_path, wait_seconds=wait_s, screenshot_path=shot_path)
     passed = bool(res.get("passed"))
     res["ok"] = passed
 
