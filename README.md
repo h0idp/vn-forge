@@ -4,7 +4,7 @@
 
 [Leer en español → `README.es.md`](README.es.md)
 
-`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **32 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
+`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **34 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), a **zero-Locale-Emulator Rust proxy DLL shim** (`shim/`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
 
 > **Fiction-Neutral Policy:** `vn-forge` is designed for translating **works of fiction** faithfully (drama, mystery, horror, thriller, romance, psychological fiction, and 18+/eroge visual novels) without self-censorship, moralizing, or sanitizing dialogue.
 
@@ -22,7 +22,7 @@ Traditional single-pass MTL tools (like basic line-by-line auto-translators) bre
 6. **Scene Batching + Dynamic Glossary + Cache-Friendly Prefix:** Splits scripts by scene with a sliding context window, injects only terms/characters present in the current batch, and produces a deterministic `shared_prefix.md` for prompt caching.
 7. **Multi-Language Support (15 Bundled Locales + Any Custom Target):** Ships CC0-1.0 source notes and target guides/notes for **15 languages** (`ar`, `de`, `en`, `es`, `fr`, `hi`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `tr`, `zh-hans`, `zh-hant`), including RTL (`ar`) and Indic shaping (`hi`), plus `_template.md` for bootstrapping any other language. Resolved via `get_locale_guides` and `vn-forge locales <src> <tgt>`.
 8. **Deterministic Automated QA Gates + Static Font Coverage Audit:** Blocks handoff on tag mismatches, length overflows, forbidden newlines/tabs, residual source-script characters (CJK, Hangul, Cyrillic, Arabic, Devanagari, Greek, Hebrew, Thai), or encoding/charmap errors. Includes `audit_font_coverage_tool` (`scripts/audit_font_coverage.py`, MIT) to verify release `.ttf`/`.otf`/`.ttc` Unicode `cmap` coverage before playtesting.
-9. **Per-Game Standalone Rust GUI Patcher (`patcher/`):** Emits `work/payload/` (`patch_manifest.json` + reversible XOR diffs) and compiles a dedicated `<GameTitle>-Patch.exe` (`build_rust_patcher_tool` / `vn-forge build-patcher`) embedding the game's title, PE metadata, and `.ico` icon. The GUI-only Windows `.exe` (`eframe` + `rfd` + `sha2`) verifies original SHA-256 hashes, never modifies originals, and verifies every patched file.
+9. **Per-Game Standalone Rust GUI Patcher (`patcher/`) & Zero-Locale-Emulator Shim (`shim/`):** Emits `work/payload/` (`patch_manifest.json` + reversible XOR diffs) and compiles a dedicated `<GameTitle>-Patch.exe` (`build_rust_patcher_tool` / `vn-forge build-patcher`) embedding the game's title, PE metadata, and `.ico` icon. For legacy ANSI/Shift-JIS Japanese games that would otherwise require Locale Emulator on modern Windows, `assess_locale_compat_tool` + `build_locale_shim_tool` compile a clean-room `version.dll` proxy (`x86` or `x64`) + `vn_forge_shim.ini` bundled inside the patch so players install only the patch and play natively.
 
 ---
 
@@ -45,9 +45,10 @@ vn-forge/
 │   ├── engine_registry.py       # Engine fingerprinting, quarantine & promotion gates
 │   ├── glossary.py              # Glossary load/save & dynamic per-batch filtering
 │   ├── handoff.py               # `patch_manifest.json` + XOR-diff `payload/` builder
+│   ├── locale_shim.py           # Zero-Locale-Emulator `version.dll` proxy builder & INI presets
 │   ├── locales.py               # BCP-47 locale resolver, RTL detection & script-residue regexes
 │   ├── manifest.py              # Read-only SHA-256 source integrity manifest
-│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (32 tools)
+│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (34 tools)
 │   ├── re_tools.py              # Magic bytes/entropy/XOR, PE32/64 imports & encoding scanners
 │   ├── schemas.py               # Pydantic data contracts
 │   ├── state.py                 # Persistent `run-state.json` tracker
@@ -70,6 +71,7 @@ vn-forge/
 │   ├── playbooks/               # Auto-documented technical engine playbooks
 │   └── quarantine/              # Sandbox for unpromoted custom adapters
 ├── patcher/                     # Standalone Rust GUI-only `.exe` patcher (eframe + SHA-256 + XOR diff)
+├── shim/                        # Zero-Locale-Emulator Rust proxy DLL (`version.dll`, x86 + x64)
 ├── docs/
 │   ├── ARCHITECTURE.md          # End-to-end data flow & two-agent architecture
 │   ├── CLIENT_SETUP.md          # Universal MCP + Skills setup for any AI agent/client

@@ -1,7 +1,7 @@
 # Connecting `vn-forge` to Any AI Agent or MCP Client
 
 `vn-forge` is **client-agnostic**. It communicates through two open standards:
-1. **Model Context Protocol (MCP over `stdio`)** — `vn-forge-mcp` exposes all 32 deterministic localization, reverse-engineering, managed-tool, font-audit, per-game patcher build, and contribution tools to **any** MCP-compatible host.
+1. **Model Context Protocol (MCP over `stdio`)** — `vn-forge-mcp` exposes all 34 deterministic localization, reverse-engineering, locale-shim, managed-tool, font-audit, per-game patcher build, and contribution tools to **any** MCP-compatible host.
 2. **Agent Skills (`SKILL.md` + `AGENTS.md`)** — plain Markdown playbooks under `skills/` that work with any agent supporting Skills or custom system instructions.
 
 > `vn-forge` does **not** automatically edit your local client configs. Install the Python environment once (`uv sync --extra dev` inside `D:\Proyectos\vn-forge`), then connect whichever agent(s) you prefer.

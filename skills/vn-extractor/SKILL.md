@@ -38,6 +38,9 @@ You **do not** translate dialogue. Leave all linguistic adaptation to `vn-transl
    - After translation (or during pilot), run `audit_font_coverage_tool(work_dir, font_paths, probe_text)` (backed by `scripts/audit_font_coverage.py`) to verify static Unicode `cmap` coverage of the actual release `.ttf`/`.otf`/`.ttc` fonts.
    - Note: `cmap` coverage alone does **not** prove runtime shaping, RTL bidirectional order (Arabic/Hebrew), Indic/SE Asian cluster shaping, or fallback selection — always verify in-game! Document any custom charmap, shaping engine, or proxy DLL requirement in `work/meta.json`.
    - Deep engine references (CC0-1.0) live in `references/core/` (`investigation.md`, `injection.md`, `encoding-fonts.md`, `testing.md`, `release.md`).
+6. **Zero-Locale-Emulator Compatibility Audit (Mandatory on Windows VNs):**
+   - Call `assess_locale_compat_tool(source_dir)` to inspect `.exe`/`.dll` ANSI Win32 imports (`GetACP`, `CreateFileA`, `CreateFontA`, `MultiByteToWideChar`) and non-ASCII filenames.
+   - Record `locale_risk` and `recommended_arch` (`x86` vs `x64`) in `work/meta.json` (`extra.locale_compat`). Every final patch must launch natively on modern non-Japanese Windows **without requiring players to install Locale Emulator**.
 
 ## Phase 4: Re-injection, Verification & Handoff
 
@@ -48,6 +51,9 @@ Run this phase only after `vn-translator` reports `qa_passed`:
    - Call `verify_source_manifest(source_dir, work_dir)` to prove originals remain untouched.
 2. **Re-inject into Clean Output Build:** Call `reinject_scripts(source_dir, work_dir, output_dir)`.
 3. **Runtime Sanity Check:** Run `audit_font_coverage_tool` on release fonts if applicable, then verify in-game (using `references/core/testing.md` and `references/core/release.md` checklists): title screen, save/load menus, option screens, text wrapping, hotkeys, non-ASCII paths, and target-script glyphs/shaping (`LTR`/`RTL`, diacritics, CJK, Devanagari, etc.).
-4. **Generate Patcher Handoff:** Call `build_patch_handoff(work_dir, source_dir, output_dir, bundle_payload=true, use_xor_diff=true)` to emit `work/payload/` (`patch_manifest.json` + reversible `.xordiff` files) ready for `patcher/vn-forge-patcher.exe`.
-5. **Compile Per-Game Rust GUI Patcher:** Call `build_rust_patcher_tool(work_dir, icon_path=..., version="1.0.0.0")` to compile a customized `<GameTitle>-Patch.exe` embedding the game's name, PE metadata, and `.ico` icon (auto-detected from `source_dir` if present) alongside `payload/` in `work/release/`.
-6. **Promote New Adapters (if applicable):** If a custom adapter was created in `engines/quarantine/`, call `promote_adapter(engine_id, roundtrip_verified=true)` only after confirming it has no hardcoded paths or game-specific hacks.
+4. **Zero-Locale-Emulator Gate (Native Windows Launch):**
+   - Test the patched build natively on modern Windows **without Locale Emulator** (including non-ASCII paths).
+   - If `assess_locale_compat_tool` flagged `high`/`medium` risk or native launch shows mojibake, missing Shift-JIS files, or broken GDI fonts, call `build_locale_shim_tool(output_dir, source_dir=source_dir, preset=..., face_name=..., private_font=...)` to compile the clean-room Rust `version.dll` proxy (`x86` or `x64`) + `vn_forge_shim.ini` directly into `output_dir` so `build_patch_handoff` bundles it automatically into `payload/files/` (`added_files`).
+5. **Generate Patcher Handoff:** Call `build_patch_handoff(work_dir, source_dir, output_dir, bundle_payload=true, use_xor_diff=true)` to emit `work/payload/` (`patch_manifest.json`, reversible `.xordiff` files, and any bundled `version.dll` shim/fonts) ready for the Rust GUI patcher.
+6. **Compile Per-Game Rust GUI Patcher:** Call `build_rust_patcher_tool(work_dir, icon_path=..., version="1.0.0.0")` to compile a customized `<GameTitle>-Patch.exe` embedding the game's name, PE metadata, and `.ico` icon (auto-detected from `source_dir` if present) alongside `payload/` in `work/release/`.
+7. **Promote New Adapters (if applicable):** If a custom adapter was created in `engines/quarantine/`, call `promote_adapter(engine_id, roundtrip_verified=true)` only after confirming it has no hardcoded paths or game-specific hacks.

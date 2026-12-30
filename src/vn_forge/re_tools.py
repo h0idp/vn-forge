@@ -55,8 +55,21 @@ INTERESTING_APIS = {
     "WideCharToMultiByte",
     "CreateFileA",
     "CreateFileW",
+    "FindFirstFileA",
+    "FindFirstFileW",
+    "GetFileAttributesA",
+    "GetFileAttributesW",
+    "GetACP",
+    "GetOEMCP",
+    "GetCPInfo",
+    "IsDBCSLeadByte",
+    "GetUserDefaultLCID",
+    "GetSystemDefaultLCID",
+    "GetThreadLocale",
     "RegOpenKeyExA",
     "RegOpenKeyExW",
+    "CreateWindowExA",
+    "CreateWindowExW",
     "SetWindowTextA",
     "SetWindowTextW",
     "MessageBoxA",
@@ -66,6 +79,30 @@ INTERESTING_APIS = {
     "Direct3DCreate9",
     "DWriteCreateFactory",
 }
+
+LOCALE_ANSI_APIS = {
+    "CreateFontA",
+    "CreateFontIndirectA",
+    "TextOutA",
+    "ExtTextOutA",
+    "DrawTextA",
+    "GetGlyphOutlineA",
+    "CreateFileA",
+    "FindFirstFileA",
+    "GetFileAttributesA",
+    "CreateWindowExA",
+    "SetWindowTextA",
+    "MessageBoxA",
+    "GetACP",
+    "GetOEMCP",
+    "GetCPInfo",
+    "IsDBCSLeadByte",
+    "GetUserDefaultLCID",
+    "GetSystemDefaultLCID",
+    "GetThreadLocale",
+}
+
+PROXY_FRIENDLY_DLLS = ("version.dll", "winmm.dll", "dsound.dll", "dinput8.dll")
 
 
 def _shannon_entropy(data: bytes) -> float:
@@ -383,4 +420,111 @@ def scan_text_encodings(
             "utf-16-le": _clean_samples(utf16_hits),
         },
         "detected_tag_patterns": {k: v for k, v in tag_candidates.items() if v},
+    }
+
+
+def assess_locale_compatibility(source_dir: str | Path) -> dict[str, Any]:
+    """Assess whether a VN directory risks requiring Locale Emulator on modern non-Japanese Windows.
+
+    Inspects top-level `.exe` / `.dll` PE imports (read-only) and checks for non-ASCII filenames.
+    """
+    root = Path(source_dir).resolve()
+    if not root.is_dir():
+        raise FileNotFoundError(f"Game directory not found: {root}")
+
+    pe_reports: list[dict[str, Any]] = []
+    non_ascii_paths: list[str] = []
+
+    for p in sorted(root.rglob("*")):
+        rel = p.relative_to(root).as_posix()
+        if any(ord(ch) > 127 for ch in rel):
+            if len(non_ascii_paths) < 30:
+                non_ascii_paths.append(rel)
+
+    pe_candidates = [
+        p
+        for p in sorted(root.iterdir())
+        if p.is_file() and p.suffix.lower() in (".exe", ".dll")
+    ]
+
+    all_ansi_apis: set[str] = set()
+    all_wide_apis: set[str] = set()
+    proxy_candidates: set[str] = set()
+    game_dlls_with_ansi: list[str] = []
+    recommended_arch: str | None = None
+
+    for pe_file in pe_candidates[:25]:
+        try:
+            info = inspect_pe_imports(pe_file)
+        except Exception:
+            continue
+        apis = set(info.get("highlighted_text_or_io_apis", []))
+        ansi = sorted(apis & LOCALE_ANSI_APIS)
+        wide = sorted(a for a in apis if a.endswith("W"))
+        all_ansi_apis.update(ansi)
+        all_wide_apis.update(wide)
+
+        dlls_lower = {d.lower() for d in info.get("imported_dlls", [])}
+        for cand in PROXY_FRIENDLY_DLLS:
+            if cand in dlls_lower:
+                proxy_candidates.add(cand)
+
+        if pe_file.suffix.lower() == ".exe" and recommended_arch is None:
+            if info["arch"] in ("x86", "x64"):
+                recommended_arch = info["arch"]
+        if pe_file.suffix.lower() == ".dll" and ansi:
+            game_dlls_with_ansi.append(pe_file.name)
+
+        pe_reports.append(
+            {
+                "file": pe_file.name,
+                "arch": info["arch"],
+                "ansi_apis": ansi,
+                "wide_apis": wide,
+                "uses_multibyte": "MultiByteToWideChar" in apis or "WideCharToMultiByte" in apis,
+                "imports_version_dll": "version.dll" in dlls_lower,
+            }
+        )
+
+    has_locale_query = bool(
+        all_ansi_apis
+        & {"GetACP", "GetOEMCP", "GetCPInfo", "IsDBCSLeadByte", "GetUserDefaultLCID", "GetSystemDefaultLCID"}
+    )
+    has_ansi_file_or_font = bool(
+        all_ansi_apis & {"CreateFileA", "FindFirstFileA", "CreateFontA", "CreateFontIndirectA", "TextOutA"}
+    )
+
+    if has_locale_query or (has_ansi_file_or_font and len(all_ansi_apis) >= 3) or (non_ascii_paths and has_ansi_file_or_font):
+        risk = "high"
+        action = "build_locale_shim"
+    elif all_ansi_apis or non_ascii_paths:
+        risk = "medium"
+        action = "verify_native_launch_or_shim"
+    else:
+        risk = "low"
+        action = "none"
+
+    return {
+        "source_dir": str(root),
+        "locale_risk": risk,
+        "recommended_action": action,
+        "recommended_arch": recommended_arch or "x86",
+        "recommended_proxy_dll": (
+            "version.dll"
+            if "version.dll" in proxy_candidates
+            else (sorted(proxy_candidates)[0] if proxy_candidates else "version.dll")
+        ),
+        "detected_proxy_dlls": sorted(proxy_candidates),
+        "ansi_apis_found": sorted(all_ansi_apis),
+        "wide_apis_found": sorted(all_wide_apis),
+        "game_dlls_with_ansi_apis": game_dlls_with_ansi,
+        "non_ascii_filenames_count": len(non_ascii_paths),
+        "non_ascii_filenames_sample": non_ascii_paths[:10],
+        "pe_files_inspected": pe_reports,
+        "guidance": (
+            "Bundle `version.dll` + `vn_forge_shim.ini` via `build_locale_shim_tool` before "
+            "`build_patch_handoff` so players run natively on modern Windows without Locale Emulator."
+            if risk in ("high", "medium")
+            else "Unicode-clean build detected; verify native launch without Locale Emulator during Phase 4."
+        ),
     }

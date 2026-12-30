@@ -11,9 +11,15 @@ from pathlib import Path
 from .adapters import check_external_tools, get_adapter, get_engine_recipe, run_roundtrip_test
 from .engine_registry import detect_engine
 from .handoff import build_rust_patcher
+from .locale_shim import build_locale_shim
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
-from .re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
+from .re_tools import (
+    assess_locale_compatibility,
+    inspect_binary_headers,
+    inspect_pe_imports,
+    scan_text_encodings,
+)
 from .schemas import ProjectMeta, ScriptDocument
 from .tool_manager import install_common_tools, run_managed_tool
 from .validator import validate_document
@@ -91,6 +97,21 @@ def main(argv: list[str] | None = None) -> int:
     p_bp.add_argument("--version", default="1.0.0.0", help="Patch version (e.g. 1.0.0.0).")
     p_bp.add_argument("--no-payload", action="store_true", help="Do not copy work/payload/ next to the compiled .exe.")
 
+    p_lc = sub.add_parser("check-locale", help="Assess whether a game directory risks requiring Locale Emulator on modern Windows.")
+    p_lc.add_argument("source_dir")
+
+    p_sh = sub.add_parser("build-shim", help="Compile zero-Locale-Emulator proxy DLL (`version.dll`) + `vn_forge_shim.ini` into output_dir.")
+    p_sh.add_argument("output_dir")
+    p_sh.add_argument("--source-dir", default=None, help="Optional original game directory for auto arch & DLL detection.")
+    p_sh.add_argument("--arch", choices=["auto", "x86", "x64"], default="auto")
+    p_sh.add_argument("--preset", default="cp932_legacy", help="Shim preset: cp932_legacy, cp932_with_latin_font, cp1252_western, cp1251_cyrillic.")
+    p_sh.add_argument("--codepage", type=int, default=None)
+    p_sh.add_argument("--lcid", type=int, default=None)
+    p_sh.add_argument("--charset", type=int, default=None)
+    p_sh.add_argument("--face-name", default="")
+    p_sh.add_argument("--private-font", default="")
+    p_sh.add_argument("--hook-module", action="append", default=None, help="Extra game DLL name to IAT-hook (repeatable).")
+
     sub.add_parser("mcp", help="Launch the vn-forge MCP stdio server.")
 
     args = parser.parse_args(argv)
@@ -167,6 +188,23 @@ def main(argv: list[str] | None = None) -> int:
             exe_name=args.exe_name,
             version=args.version,
             copy_payload=not args.no_payload,
+        )
+        _print_json(res)
+        return 0 if res["ok"] else 1
+    elif args.command == "check-locale":
+        _print_json(assess_locale_compatibility(args.source_dir))
+    elif args.command == "build-shim":
+        res = build_locale_shim(
+            output_dir=args.output_dir,
+            source_dir=args.source_dir,
+            arch=args.arch,
+            preset=args.preset,
+            codepage=args.codepage,
+            lcid=args.lcid,
+            charset=args.charset,
+            face_name=args.face_name,
+            private_font=args.private_font,
+            hook_modules=args.hook_module,
         )
         _print_json(res)
         return 0 if res["ok"] else 1

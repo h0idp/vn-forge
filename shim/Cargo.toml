@@ -1,0 +1,20 @@
+[package]
+name = "vn_forge_shim"
+version = "0.1.0"
+edition = "2021"
+description = "Clean-room zero-Locale-Emulator proxy DLL (version.dll) for visual novel localizations"
+license = "LicenseRef-PolyForm-Noncommercial-1.0.0"
+
+[lib]
+name = "vn_forge_shim"
+crate-type = ["cdylib", "rlib"]
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

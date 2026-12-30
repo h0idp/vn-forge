@@ -32,9 +32,15 @@ from .engine_registry import (
 )
 from .glossary import load_glossary, save_glossary
 from .handoff import build_patch_manifest, build_rust_patcher
+from .locale_shim import build_locale_shim
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
-from .re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
+from .re_tools import (
+    assess_locale_compatibility,
+    inspect_binary_headers,
+    inspect_pe_imports,
+    scan_text_encodings,
+)
 from .schemas import Glossary, ProjectMeta, ScriptDocument
 from .state import load_state, save_state, update_stage
 from .tm import TranslationMemory, prefill_duplicates
@@ -596,6 +602,44 @@ def inspect_pe_imports_tool(exe_path: str) -> dict[str, Any]:
 def scan_text_encodings_tool(file_path: str, min_len: int = 4, max_samples: int = 30) -> dict[str, Any]:
     """Scan a script or binary file for UTF-8, UTF-16LE, and Shift-JIS (CP932) string clusters and control tags."""
     return scan_text_encodings(file_path, min_len=min_len, max_samples=max_samples)
+
+
+@mcp.tool()
+def assess_locale_compat_tool(source_dir: str) -> dict[str, Any]:
+    """Assess whether a VN risks requiring Locale Emulator on modern Windows by inspecting PE ANSI/locale imports and filenames."""
+    return assess_locale_compatibility(source_dir)
+
+
+@mcp.tool()
+def build_locale_shim_tool(
+    output_dir: str,
+    source_dir: str | None = None,
+    arch: str = "auto",
+    preset: str = "cp932_legacy",
+    codepage: int | None = None,
+    lcid: int | None = None,
+    charset: int | None = None,
+    face_name: str = "",
+    private_font: str = "",
+    hook_modules: list[str] | None = None,
+    product_name: str = "vn-forge Locale Compatibility Shim",
+    version: str = "1.0.0.0",
+) -> dict[str, Any]:
+    """Compile the zero-Locale-Emulator proxy DLL (`version.dll`) for x86/x64 and write `vn_forge_shim.ini` into `output_dir`."""
+    return build_locale_shim(
+        output_dir=output_dir,
+        source_dir=source_dir,
+        arch=arch,  # type: ignore[arg-type]
+        preset=preset,
+        codepage=codepage,
+        lcid=lcid,
+        charset=charset,
+        face_name=face_name,
+        private_font=private_font,
+        hook_modules=hook_modules,
+        product_name=product_name,
+        version=version,
+    )
 
 
 @mcp.tool()

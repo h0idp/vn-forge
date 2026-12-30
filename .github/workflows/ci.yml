@@ -35,7 +35,7 @@ jobs:
 
       - name: Verify MCP server tool registration
         run: |
-          uv run python -c "import asyncio; from vn_forge import mcp_server; tools = asyncio.run(mcp_server.mcp.list_tools()); print('MCP tools:', len(tools)); assert len(tools) >= 32"
+          uv run python -c "import asyncio; from vn_forge import mcp_server; tools = asyncio.run(mcp_server.mcp.list_tools()); print('MCP tools:', len(tools)); assert len(tools) >= 34"
 
   rust-patcher:
     name: Rust GUI Patcher (Windows)
@@ -60,3 +60,33 @@ jobs:
       - name: Check release compilation
         working-directory: patcher
         run: cargo check --release
+
+  rust-locale-shim:
+    name: Rust Locale Shim DLL (Windows x86 & x64)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable (x64 + x86)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc,i686-pc-windows-msvc
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: shim
+
+      - name: Run shim unit tests
+        working-directory: shim
+        run: cargo test --verbose
+
+      - name: Build x64 release proxy DLL
+        working-directory: shim
+        run: cargo build --release --target x86_64-pc-windows-msvc
+
+      - name: Build x86 (32-bit) release proxy DLL
+        working-directory: shim
+        run: cargo build --release --target i686-pc-windows-msvc

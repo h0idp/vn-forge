@@ -19,6 +19,7 @@ Invoke this skill when `detect_engine_tool` returns `detected == "unknown"`, whe
 1. **Deterministic Binary & Executable Reconnaissance:**
    - Call `inspect_binary_headers_tool(source_dir)` to inspect magic bytes, Shannon entropy, container signatures, and single-byte XOR key hints.
    - Call `inspect_pe_imports_tool(exe_path)` on the game `.exe`/`.dll` to check architecture (`x86`/`x64`), ASLR, packer sections, and imported text/font/IO Win32 APIs (`CreateFontA/W`, `MultiByteToWideChar`, `CreateFileA/W`, etc.).
+   - Call `assess_locale_compat_tool(source_dir)` to check if the legacy engine needs the built-in Rust `version.dll` locale/font shim (`build_locale_shim_tool`) to run natively on modern Windows without Locale Emulator.
    - Call `scan_text_encodings_tool(sample_script_or_pack)` to detect UTF-8, UTF-16LE, or Shift-JIS (CP932) string clusters and inline control tag patterns.
    - Also check `skills/vn-extractor/references/core/investigation.md` and `references/stack-software-system.md` for legacy Windows traps.
 2. **Research Community Tools First (Path A — Reuse Existing Open-Source Tools):**
