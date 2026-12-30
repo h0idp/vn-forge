@@ -233,3 +233,58 @@ def merge_batch_results(
         "flagged": flagged,
         "missing_ids": missing_ids,
     }
+
+
+def refresh_batch_context(
+    batch_path: str | Path,
+    doc: ScriptDocument,
+) -> dict[str, Any]:
+    """Hydrate `context_window[*].translation` in an existing batch file from live `ScriptDocument`."""
+    path = Path(batch_path)
+    if not path.is_file():
+        return {"batch_path": str(path), "updated_context_lines": 0, "total_context_lines": 0}
+
+    payload = json.loads(path.read_text(encoding="utf-8"))
+    ctx = payload.get("context_window") or []
+    if not ctx:
+        return {"batch_path": str(path), "updated_context_lines": 0, "total_context_lines": 0}
+
+    translations = {e.id: e.translation for e in doc.entries if e.translation}
+    updated = 0
+    for ctx_item in ctx:
+        cid = str(ctx_item.get("id", ""))
+        live_tr = translations.get(cid, "")
+        if live_tr and ctx_item.get("translation") != live_tr:
+            ctx_item["translation"] = live_tr
+            updated += 1
+
+    if updated > 0:
+        path.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+
+    return {
+        "batch_path": str(path),
+        "updated_context_lines": updated,
+        "total_context_lines": len(ctx),
+    }
+
+
+def refresh_next_pending_batch_context(
+    work_dir: str | Path,
+    doc: ScriptDocument,
+    completed_batches: list[str],
+) -> dict[str, Any] | None:
+    """Refresh `context_window` on the next pending batch in `work/batches/batch_plan.json`."""
+    wdir = Path(work_dir)
+    plan_path = wdir / "batches" / "batch_plan.json"
+    if not plan_path.is_file():
+        return None
+    plan = json.loads(plan_path.read_text(encoding="utf-8"))
+    done = set(completed_batches)
+    for b in plan.get("batches", []):
+        bid = b.get("batch_id")
+        if bid and bid not in done:
+            bpath = wdir / "batches" / f"{bid}.json"
+            info = refresh_batch_context(bpath, doc)
+            info["batch_id"] = bid
+            return info
+    return None

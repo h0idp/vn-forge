@@ -138,5 +138,7 @@ class RunState(BaseModel):
     user_checkpoint_approved: bool = False
     completed_batches: list[str] = Field(default_factory=list)
     flagged_ids: list[str] = Field(default_factory=list)
+    qa_error_streaks: dict[str, int] = Field(default_factory=dict)
+    api_tokens_used: int = 0
     updated_at: str = Field(default_factory=utc_now_iso)
     history: list[dict[str, Any]] = Field(default_factory=list)

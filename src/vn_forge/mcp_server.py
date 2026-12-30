@@ -18,7 +18,12 @@ from mcp.server.mcpserver import MCPServer
 
 from .adapters import check_external_tools, get_adapter, get_engine_recipe, run_roundtrip_test
 from .api_worker import translate_all_batches_via_api, translate_batch_via_api
-from .batcher import merge_batch_results, plan_batches
+from .batcher import (
+    merge_batch_results,
+    plan_batches,
+    refresh_batch_context,
+    refresh_next_pending_batch_context,
+)
 from .contribution import prepare_engine_contribution, scaffold_engine_adapter
 from .engine_registry import (
     detect_engine,
@@ -31,7 +36,7 @@ from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
 from .re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
 from .schemas import Glossary, ProjectMeta, ScriptDocument
-from .state import load_state, update_stage
+from .state import load_state, save_state, update_stage
 from .tm import TranslationMemory, prefill_duplicates
 from .tool_manager import install_common_tools, register_external_tool, run_managed_tool
 from .validator import validate_document
@@ -222,6 +227,9 @@ def merge_translated_batch(
         f"Merged {batch_id} ({result['merged']} items, {result['flagged']} flagged)",
         extra_updates={"completed_batches": state.completed_batches},
     )
+    next_ctx = refresh_next_pending_batch_context(wdir, doc, state.completed_batches)
+    if next_ctx is not None:
+        result["next_batch_context_refreshed"] = next_ctx
     return result
 
 
@@ -239,6 +247,11 @@ def translate_batch_api(
     batch_path = wdir / "batches" / f"{batch_id}.json"
     prefix_path = wdir / "batches" / "shared_prefix.md"
     out_path = wdir / "batches" / f"{batch_id}.translated.json"
+
+    scripts_path = wdir / "scripts.json"
+    if scripts_path.is_file():
+        live_doc = ScriptDocument.model_validate_json(scripts_path.read_text(encoding="utf-8"))
+        refresh_batch_context(batch_path, live_doc)
 
     api_res = translate_batch_via_api(
         batch_path=batch_path,
@@ -272,10 +285,20 @@ def translate_all_batches_api(
     temperature: float = 0.3,
     max_retries: int = 3,
     max_batches: int | None = None,
+    max_consecutive_failures: int = 3,
+    max_token_budget: int | None = None,
 ) -> dict[str, Any]:
-    """Translate all remaining planned batches in a loop via OpenAI-compatible API with retries and checkpointing."""
+    """Translate all pending batches via API with live context refresh, circuit breaker, and optional token budget."""
+    wdir = Path(work_dir)
     state = load_state(work_dir)
-    return translate_all_batches_via_api(
+
+    def _refresh_before_send(batch_path: Path) -> None:
+        scripts_path = wdir / "scripts.json"
+        if scripts_path.is_file():
+            live_doc = ScriptDocument.model_validate_json(scripts_path.read_text(encoding="utf-8"))
+            refresh_batch_context(batch_path, live_doc)
+
+    res = translate_all_batches_via_api(
         work_dir=work_dir,
         merge_callback=lambda bid, path: merge_translated_batch(work_dir, bid, path),
         completed_batches=state.completed_batches,
@@ -284,19 +307,78 @@ def translate_all_batches_api(
         temperature=temperature,
         max_retries=max_retries,
         max_batches=max_batches,
+        max_consecutive_failures=max_consecutive_failures,
+        max_token_budget=max_token_budget,
+        before_batch_callback=_refresh_before_send,
     )
+    if res.get("tokens_used", 0) > 0:
+        cur_state = load_state(work_dir)
+        cur_state.api_tokens_used += int(res["tokens_used"])
+        save_state(work_dir, cur_state)
+    return res
 
 
 @mcp.tool()
-def validate_translations(work_dir: str, strict_untranslated: bool = False) -> dict[str, Any]:
-    """Run automated QA gates (tags, line limits, CJK residue, encoding, glossary)."""
+def validate_translations(
+    work_dir: str,
+    strict_untranslated: bool = False,
+    max_repair_attempts: int = 2,
+    auto_flag_stuck: bool = False,
+) -> dict[str, Any]:
+    """Run automated QA gates with anti-loop streak tracking so agents do not loop endlessly on unfixable lines."""
     wdir = Path(work_dir)
-    doc = ScriptDocument.model_validate_json((wdir / "scripts.json").read_text(encoding="utf-8"))
+    scripts_path = wdir / "scripts.json"
+    doc = ScriptDocument.model_validate_json(scripts_path.read_text(encoding="utf-8"))
     meta = ProjectMeta.model_validate_json((wdir / "meta.json").read_text(encoding="utf-8"))
     glossary_path = wdir / "glossary.json"
     glossary = load_glossary(glossary_path) if glossary_path.is_file() else None
 
     report = validate_document(doc, meta, glossary, strict_untranslated=strict_untranslated)
+
+    # Anti-loop streak tracking across consecutive QA validation runs
+    state = load_state(work_dir)
+    failing_ids: dict[str, list[str]] = {}
+    for err in report.get("errors", []):
+        eid = str(err.get("id", ""))
+        if eid:
+            failing_ids.setdefault(eid, []).append(str(err.get("code", "error")))
+
+    new_streaks: dict[str, int] = {}
+    stuck_ids: list[str] = []
+    for eid in failing_ids:
+        streak = state.qa_error_streaks.get(eid, 0) + 1
+        new_streaks[eid] = streak
+        if streak > max_repair_attempts:
+            stuck_ids.append(eid)
+    state.qa_error_streaks = new_streaks
+
+    auto_flagged: list[str] = []
+    if auto_flag_stuck and stuck_ids:
+        stuck_set = set(stuck_ids)
+        for entry in doc.entries:
+            if entry.id in stuck_set and entry.status != "flagged":
+                codes = ", ".join(sorted(set(failing_ids.get(entry.id, []))))
+                entry.status = "flagged"
+                entry.notes = f"[anti-loop] Persisted QA errors ({codes}) after {max_repair_attempts} repair attempts"
+                auto_flagged.append(entry.id)
+        if auto_flagged:
+            scripts_path.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
+            state.flagged_ids = sorted(set(state.flagged_ids) | set(auto_flagged))
+
+    save_state(work_dir, state)
+
+    report["anti_loop"] = {
+        "max_repair_attempts": max_repair_attempts,
+        "stuck_ids": stuck_ids,
+        "auto_flagged_ids": auto_flagged,
+        "guidance": (
+            "STOP retrying stuck_ids to avoid burning tokens. Mark them flagged, export_flagged_lines, "
+            "and ask the user or vn-extractor to review engine limits/tag rules."
+            if stuck_ids
+            else "ok"
+        ),
+    }
+
     if report["passed"] and strict_untranslated:
         update_stage(work_dir, "qa_passed", "Strict QA passed with 0 errors")
     return report

@@ -6,9 +6,22 @@ import json
 import os
 import re
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 from typing import Any, Callable
+
+from .batcher import estimate_tokens
+
+NON_RETRYABLE_HTTP_CODES = frozenset({400, 401, 402, 403, 404})
+
+
+class NonRetryableAPIError(RuntimeError):
+    """Fatal API error (e.g. invalid key, billing/402, 401/403/404) that must not be retried."""
+
+    def __init__(self, message: str, status_code: int | None = None) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 
 def _extract_json_array(text: str) -> list[dict[str, Any]]:
@@ -63,7 +76,7 @@ def translate_batch_via_api(
     )
 
     if not resolved_key and "localhost" not in resolved_base and "127.0.0.1" not in resolved_base:
-        raise RuntimeError(
+        raise NonRetryableAPIError(
             "No API key provided. Set VN_FORGE_API_KEY / OPENAI_API_KEY or pass api_key explicitly."
         )
 
@@ -101,8 +114,19 @@ def translate_batch_via_api(
         method="POST",
     )
 
-    with urllib.request.urlopen(req, timeout=timeout_s) as resp:
-        body = json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        err_snippet = ""
+        try:
+            err_snippet = exc.read().decode("utf-8", errors="replace")[:300].strip()
+        except Exception:
+            pass
+        msg = f"HTTP {exc.code} from {resolved_base}: {err_snippet or exc.reason}"
+        if exc.code in NON_RETRYABLE_HTTP_CODES:
+            raise NonRetryableAPIError(msg, status_code=exc.code) from exc
+        raise RuntimeError(msg) from exc
 
     content = body["choices"][0]["message"]["content"]
     translated_items = _extract_json_array(content)
@@ -123,6 +147,25 @@ def translate_batch_via_api(
     }
 
 
+def _extract_usage_tokens(res: dict[str, Any], batch_path: Path, out_path: Path) -> int:
+    """Read actual total tokens from API usage payload, falling back to local heuristic estimate."""
+    usage = res.get("usage") or {}
+    if isinstance(usage, dict):
+        total = usage.get("total_tokens")
+        if isinstance(total, int) and total > 0:
+            return total
+        p_tok = usage.get("prompt_tokens")
+        c_tok = usage.get("completion_tokens")
+        if isinstance(p_tok, int) or isinstance(c_tok, int):
+            return (p_tok or 0) + (c_tok or 0)
+    est = 0
+    if batch_path.is_file():
+        est += estimate_tokens(batch_path.read_text(encoding="utf-8"))
+    if out_path.is_file():
+        est += estimate_tokens(out_path.read_text(encoding="utf-8"))
+    return est
+
+
 def translate_all_batches_via_api(
     work_dir: str | Path,
     merge_callback: Callable[[str, str], dict[str, Any]],
@@ -134,9 +177,12 @@ def translate_all_batches_via_api(
     max_retries: int = 3,
     retry_backoff_s: float = 2.0,
     max_batches: int | None = None,
+    max_consecutive_failures: int = 3,
+    max_token_budget: int | None = None,
+    before_batch_callback: Callable[[Path], Any] | None = None,
     translate_fn: Callable[..., dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Run API translation across all pending batches with retries and per-batch checkpointing."""
+    """Run API translation across pending batches with circuit breaker, token budget, and live context refresh."""
     wdir = Path(work_dir)
     plan_path = wdir / "batches" / "batch_plan.json"
     prefix_path = wdir / "batches" / "shared_prefix.md"
@@ -150,6 +196,9 @@ def translate_all_batches_via_api(
     processed: list[dict[str, Any]] = []
     failed: list[dict[str, Any]] = []
     skipped = 0
+    tokens_used = 0
+    consecutive_failures = 0
+    stopped_reason = "completed"
 
     for batch_info in plan.get("batches", []):
         batch_id = batch_info["batch_id"]
@@ -157,13 +206,21 @@ def translate_all_batches_via_api(
             skipped += 1
             continue
         if max_batches is not None and len(processed) >= max_batches:
+            stopped_reason = "max_batches_reached"
+            break
+        if max_token_budget is not None and tokens_used >= max_token_budget:
+            stopped_reason = "token_budget_exceeded"
             break
 
         batch_path = wdir / "batches" / f"{batch_id}.json"
         out_path = wdir / "batches" / f"{batch_id}.translated.json"
 
+        if before_batch_callback is not None:
+            before_batch_callback(batch_path)
+
         last_err: str | None = None
         succeeded = False
+        fatal_error = False
         for attempt in range(1, max_retries + 1):
             try:
                 res = runner(
@@ -176,6 +233,9 @@ def translate_all_batches_via_api(
                     temperature=temperature,
                 )
                 merge_res = merge_callback(batch_id, str(out_path))
+                batch_tokens = _extract_usage_tokens(res, batch_path, out_path)
+                tokens_used += batch_tokens
+                consecutive_failures = 0
                 processed.append(
                     {
                         "batch_id": batch_id,
@@ -183,9 +243,14 @@ def translate_all_batches_via_api(
                         "translated_count": res["count"],
                         "merged": merge_res.get("merged", 0),
                         "flagged": merge_res.get("flagged", 0),
+                        "tokens": batch_tokens,
                     }
                 )
                 succeeded = True
+                break
+            except NonRetryableAPIError as exc:
+                last_err = str(exc)
+                fatal_error = True
                 break
             except Exception as exc:
                 last_err = str(exc)
@@ -194,9 +259,19 @@ def translate_all_batches_via_api(
 
         if not succeeded:
             failed.append({"batch_id": batch_id, "error": last_err or "unknown error"})
+            consecutive_failures += 1
+            if fatal_error:
+                stopped_reason = "fatal_api_error"
+                break
+            if max_consecutive_failures > 0 and consecutive_failures >= max_consecutive_failures:
+                stopped_reason = "circuit_breaker_tripped"
+                break
 
     return {
-        "ok": len(failed) == 0,
+        "ok": len(failed) == 0 and stopped_reason in ("completed", "max_batches_reached"),
+        "stopped_reason": stopped_reason,
+        "tokens_used": tokens_used,
+        "max_token_budget": max_token_budget,
         "processed_count": len(processed),
         "skipped_already_done": skipped,
         "failed_count": len(failed),

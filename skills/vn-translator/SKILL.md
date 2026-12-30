@@ -15,6 +15,7 @@ Read `references/content-policy.md`. Visual novels are **works of fiction** and 
 
 - **Strict Language Isolation:** One workspace = one target language (`source -> single target`). Never read or cross-pollinate drafts from another target language.
 - **Pilot Slice First (Recommended for Large VNs):** Before running 10,000+ lines, translate one short scene + one choice + a target-script probe (e.g., `áéíóúüñ¿¡` for Spanish), validate, re-inject into a QA clone, and verify text wrapping, glyphs/shaping, and `Q.SAVE`/`Q.LOAD`.
+- **Anti-Loop & Token-Budget Guard:** Never spend more than **2 repair attempts** on the same failing line or batch. If `validate_translations` reports `anti_loop.stuck_ids`, **STOP retrying** those IDs—mark them `flagged` (or pass `auto_flag_stuck=true`), run `export_flagged_lines`, and surface them to the user or `vn-extractor` (e.g., if `meta.json` length/tag limits are misconfigured). In API Mode, set `max_token_budget` when testing and rely on the built-in `max_consecutive_failures=3` circuit breaker and fatal-HTTP fast-fail (401/402/403/404).
 
 ## Workflow (4 Phases)
 
@@ -43,15 +44,15 @@ Wait for user confirmation, save updated decisions to `work/glossary.json`, and 
 ### Phase 2: Autonomous Batch Translation
 Once confirmed, run autonomously without unnecessary interruptions:
 - Re-run `plan_translation_batches(work_dir)` so `shared_prefix.md` reflects the confirmed glossary and style rules.
-- **In Agent Mode:** Read each `work/batches/batch_XXXX.json` alongside `shared_prefix.md`, translate every item using `context_window` and `dynamic_glossary`, write `work/batches/batch_XXXX.translated.json`, and call `merge_translated_batch(work_dir, batch_id, path)`.
-- **In API Mode:** Call `translate_all_batches_api(work_dir)` to run all pending batches automatically with retries and per-batch checkpointing (or `translate_batch_api` for a single batch).
+- **In Agent Mode:** Read each `work/batches/batch_XXXX.json` alongside `shared_prefix.md`, translate every item using `context_window` and `dynamic_glossary`, write `work/batches/batch_XXXX.translated.json`, and call `merge_translated_batch(work_dir, batch_id, path)`. Merging automatically refreshes `context_window` on the next pending batch with your fresh translations.
+- **In API Mode:** Call `translate_all_batches_api(work_dir, max_consecutive_failures=3, max_token_budget=...)` to run pending batches with live `context_window` refresh before each call, fatal-HTTP fast-fail, circuit breaker, optional token budget cap, and per-batch checkpointing (or `translate_batch_api` for a single batch).
 - Keep separate queues (`main`, `ui`, `mature`) cleanly organized if the project uses them.
 - When delegating parallel scene jobs across subagents, follow `references/subagent-orchestration.md` (exclusive output paths, coordinator owns global state).
 - Set `"flag": true` with a short `flag_reason` ONLY on genuinely ambiguous lines (untranslatable puns, missing visual gender cues, unclear wordplay).
 
 ### Phase 3: Automated QA Gates & Editor Pass
 1. Call `validate_translations(work_dir, strict_untranslated=true)`.
-2. **Automated Gate Rule:** Zero tolerance for technical errors (`tag_mismatch`, `max_length_exceeded`, `cjk_residue` / `source_script_residue:*`, `encoding_error`, `forbidden_whitespace`). Fix every error and re-validate until `error_count == 0`.
+2. **Automated Gate Rule (Max 2 Repair Rounds):** Zero tolerance for technical errors (`tag_mismatch`, `max_length_exceeded`, `cjk_residue` / `source_script_residue:*`, `encoding_error`, `forbidden_whitespace`). Fix failing lines and re-validate at most **2 times**. If `anti_loop.stuck_ids` is non-empty after 2 repair attempts, **STOP looping**, call `validate_translations(work_dir, strict_untranslated=true, auto_flag_stuck=true)` + `export_flagged_lines(work_dir)`, and escalate those lines rather than burning tokens.
 3. **Editor Pass:** Call `export_flagged_lines(work_dir)` to isolate ambiguous entries (`work/flagged_lines.json`). Follow `references/review.md` and `references/qa-and-release.md` to review flagged lines and glossary warnings, polish stiff/literal phrasing, verify gender/plural agreement and address consistency across scenes, and present only the tiny remaining list of truly ambiguous `flagged` lines (typically <2–5%) to the user if human judgment is needed.
 4. Once `validate_translations(..., strict_untranslated=true)` returns `passed: true`, hand back to `vn-extractor` for Phase 4 re-injection.
 
