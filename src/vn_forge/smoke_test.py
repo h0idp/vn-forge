@@ -47,6 +47,26 @@ DIALOG_ERROR_KEYWORDS = (
     "異常",
 )
 
+# Signature Shift-JIS bytes misinterpreted as Windows-1252 (CP1252 control/extended punctuation clusters)
+SJIS_AS_CP1252_CHARS = set("ƒ•Žš‰–‹‚„…†‡ˆŠŒ˜™œžŸ¶¦¨ª«¬®¯°±²³µ¹º»¼½¾")
+QUESTION_GARBLE_RE = re.compile(r"\?{3,}")
+
+
+def detect_mojibake(text: str) -> str | None:
+    """Detect Shift-JIS-as-CP1252 mojibake (e.g. `ƒVƒXƒeƒ€(S)`) or `????` replacement strings."""
+    s = text.strip()
+    if not s:
+        return None
+    if QUESTION_GARBLE_RE.search(s):
+        return "question_mark_replacement"
+    hits = sum(1 for ch in s if ch in SJIS_AS_CP1252_CHARS)
+    if hits >= 2:
+        return "sjis_as_cp1252_mojibake"
+    # Single signature CP1252 mojibake glyph paired with Latin/shortcut marker like `(S)` or non-Spanish char
+    if hits == 1 and re.search(r"[ƒ•Žš‰‚„…†‡ˆŠŒ]", s) and re.search(r"\([A-Z]\)|[ÆæÊÎÐØÞß]", s):
+        return "sjis_as_cp1252_mojibake"
+    return None
+
 
 def _decode_log_bytes(raw: bytes) -> str:
     if raw.startswith(b"\xff\xfe"):
@@ -152,6 +172,31 @@ def _inspect_windows_for_pid(pid: int) -> list[dict[str, Any]]:
 
         combined = f"{title} {' '.join(dialog_texts)}".lower()
         is_error_dialog = cls == "#32770" or any(kw in combined for kw in DIALOG_ERROR_KEYWORDS)
+
+        # Read top-level Win32 menu bar captions (if any) to catch menu mojibake (e.g. KiriKiri Menus.tjs)
+        menu_items: list[str] = []
+        user32.GetMenu.restype = wintypes.HMENU
+        user32.GetMenu.argtypes = [wintypes.HWND]
+        hmenu = user32.GetMenu(hwnd)
+        if hmenu:
+            user32.GetMenuItemCount.argtypes = [wintypes.HMENU]
+            user32.GetMenuStringW.argtypes = [
+                wintypes.HMENU,
+                wintypes.UINT,
+                wintypes.LPWSTR,
+                ctypes.c_int,
+                wintypes.UINT,
+            ]
+            cnt = user32.GetMenuItemCount(hmenu)
+            if 0 < cnt <= 32:
+                for idx in range(cnt):
+                    mbuf = ctypes.create_unicode_buffer(256)
+                    n = user32.GetMenuStringW(hmenu, idx, mbuf, 256, 0x0400)  # MF_BYPOSITION
+                    if n > 0:
+                        cap = mbuf.value.strip()
+                        if cap:
+                            menu_items.append(cap)
+
         found.append(
             {
                 "hwnd": hex(hwnd),
@@ -159,6 +204,7 @@ def _inspect_windows_for_pid(pid: int) -> list[dict[str, Any]]:
                 "title": title,
                 "dialog_text": " | ".join(dialog_texts),
                 "is_error_dialog": is_error_dialog,
+                "menu_items": menu_items,
             }
         )
         return True
@@ -257,7 +303,26 @@ def run_launch_smoke_test(
             prev_size = prev[1] if (prev is not None and size > prev[1]) else 0
             log_errors.extend(scan_log_file_for_errors(log_path, byte_offset=prev_size))
 
-    passed = (not exited_early) and (not error_dialogs) and (not log_errors)
+    # Scan visible window titles and Win32 menu bar items for Shift-JIS/CP1252 mojibake
+    mojibake_findings: list[dict[str, str]] = []
+    all_menu_items: list[str] = []
+    for w in windows_seen:
+        wtitle = w.get("title", "")
+        m_title = detect_mojibake(wtitle)
+        if m_title:
+            mojibake_findings.append({"source": "window_title", "kind": m_title, "text": wtitle})
+        for mitem in w.get("menu_items", []):
+            all_menu_items.append(mitem)
+            m_menu = detect_mojibake(mitem)
+            if m_menu:
+                mojibake_findings.append({"source": "win32_menu", "kind": m_menu, "text": mitem})
+
+    passed = (
+        (not exited_early)
+        and (not error_dialogs)
+        and (not log_errors)
+        and (not mojibake_findings)
+    )
 
     reasons: list[str] = []
     if exited_early:
@@ -266,6 +331,10 @@ def run_launch_smoke_test(
         reasons.append(f"Error dialog popped up: {error_dialogs[0].get('title') or error_dialogs[0].get('dialog_text')}")
     if log_errors:
         reasons.append(f"Runtime exception detected in {log_errors[0]['file']} ({log_errors[0]['code']})")
+    if mojibake_findings:
+        reasons.append(
+            f"Mojibake detected in {mojibake_findings[0]['source']}: {mojibake_findings[0]['text']!r}"
+        )
 
     return {
         "ok": True,
@@ -275,6 +344,8 @@ def run_launch_smoke_test(
         "exited_early": exited_early,
         "exit_code": exit_code,
         "windows_detected": windows_seen,
+        "menu_items": all_menu_items,
+        "mojibake_findings": mojibake_findings,
         "error_dialogs": error_dialogs,
         "updated_logs": updated_logs,
         "log_errors": log_errors,
@@ -282,7 +353,7 @@ def run_launch_smoke_test(
         "guidance": (
             "Patched build booted cleanly on native Windows without Locale Emulator."
             if passed
-            else "BLOCKED: Fix the runtime crash/exception above before calling build_patch_handoff or build_rust_patcher_tool."
+            else "BLOCKED: Fix the runtime crash, exception, or menu/title mojibake above (check `version.dll` `hook_menus=true` and translate system UI scripts like `Menus.tjs`) before packaging."
         ),
     }
 

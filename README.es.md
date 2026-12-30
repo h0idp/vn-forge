@@ -4,7 +4,7 @@
 
 [Read in English → `README.md`](README.md)
 
-`vn-forge` separa la **ingeniería inversa y el empaquetado de scripts**, la **localización lingüística** y el **parcheado final con interfaz gráfica** mediante un contrato limpio de archivos (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). Combina un **servidor MCP** compatible con cualquier agente (`MCPServer`, MCP SDK v2 — **36 herramientas**), **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), un **gestor automático de herramientas externas** (`tools/catalog.json`), una **DLL proxy en Rust sin Locale Emulator** (`shim/`) y un **parcheador GUI autocontenido en un solo `.exe` en Rust** (`patcher/`).
+`vn-forge` separa la **ingeniería inversa y el empaquetado de scripts**, la **localización lingüística** y el **parcheado final con interfaz gráfica** mediante un contrato limpio de archivos (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). Combina un **servidor MCP** compatible con cualquier agente (`MCPServer`, MCP SDK v2 — **37 herramientas**), **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), un **gestor automático de herramientas externas** (`tools/catalog.json`), una **DLL proxy en Rust sin Locale Emulator** (`shim/`) y un **parcheador GUI autocontenido en un solo `.exe` en Rust** (`patcher/`).
 
 > **Política neutral para obras de ficción:** `vn-forge` está pensado para traducir **obras de ficción** de manera fiel (drama, misterio, terror, thriller psicológico, romance o novelas visuales 18+/eroge) sin autocensura, moralina ni suavizado artificial de los diálogos.
 

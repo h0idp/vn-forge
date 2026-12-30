@@ -47,6 +47,7 @@ from .smoke_test import smoke_test_game
 from .state import load_state, save_state, update_stage
 from .tm import TranslationMemory, prefill_duplicates
 from .tool_manager import install_common_tools, register_external_tool, run_managed_tool
+from .ui_audit import audit_ui_assets
 from .validator import validate_document
 from .vndb import seed_glossary_from_vndb
 
@@ -541,6 +542,7 @@ def build_patch_handoff(
         "payload_dir": str(pdir) if pdir else None,
         "modified_count": manifest["modified_count"],
         "added_count": manifest["added_count"],
+        "warnings": manifest.get("warnings", []),
     }
 
 
@@ -686,6 +688,22 @@ def assess_locale_compat_tool(source_dir: str) -> dict[str, Any]:
 
 
 @mcp.tool()
+def audit_ui_assets_tool(
+    scan_dir: str,
+    original_dir: str | None = None,
+    work_dir: str | None = None,
+    max_image_samples: int = 40,
+) -> dict[str, Any]:
+    """Audit system UI scripts (e.g. `Menus.tjs`, `YesNoDialog.tjs`, `screens.rpy`), Win32 menu APIs, and graphical menu images (including inside `.xp3` archives) to prevent untranslated menus or mojibake."""
+    return audit_ui_assets(
+        scan_dir=scan_dir,
+        original_dir=original_dir,
+        work_dir=work_dir,
+        max_image_samples=max_image_samples,
+    )
+
+
+@mcp.tool()
 def build_locale_shim_tool(
     output_dir: str,
     source_dir: str | None = None,
@@ -697,6 +715,7 @@ def build_locale_shim_tool(
     face_name: str = "",
     private_font: str = "",
     hook_modules: list[str] | None = None,
+    hook_menus: bool | None = None,
     product_name: str = "vn-forge Locale Compatibility Shim",
     version: str = "1.0.0.0",
 ) -> dict[str, Any]:
@@ -712,6 +731,7 @@ def build_locale_shim_tool(
         face_name=face_name,
         private_font=private_font,
         hook_modules=hook_modules,
+        hook_menus=hook_menus,
         product_name=product_name,
         version=version,
     )

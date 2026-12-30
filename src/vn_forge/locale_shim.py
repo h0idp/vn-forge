@@ -28,6 +28,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "hook_locale_queries": True,
         "hook_file_paths": True,
         "hook_window_text": True,
+        "hook_menus": True,
         "hook_fonts": True,
     },
     "cp932_with_latin_font": {
@@ -38,6 +39,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "hook_locale_queries": True,
         "hook_file_paths": True,
         "hook_window_text": True,
+        "hook_menus": True,
         "hook_fonts": True,
     },
     "cp1252_western": {
@@ -48,6 +50,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "hook_locale_queries": True,
         "hook_file_paths": True,
         "hook_window_text": True,
+        "hook_menus": True,
         "hook_fonts": True,
     },
     "cp1251_cyrillic": {
@@ -58,6 +61,7 @@ PRESETS: dict[str, dict[str, Any]] = {
         "hook_locale_queries": True,
         "hook_file_paths": True,
         "hook_window_text": True,
+        "hook_menus": True,
         "hook_fonts": True,
     },
 }
@@ -74,6 +78,7 @@ def render_shim_ini(
     hook_locale_queries: bool = True,
     hook_file_paths: bool = True,
     hook_window_text: bool = True,
+    hook_menus: bool = True,
     hook_fonts: bool = True,
 ) -> str:
     """Render a deterministic `vn_forge_shim.ini` configuration string."""
@@ -96,6 +101,7 @@ def render_shim_ini(
         f"hook_locale_queries={b(hook_locale_queries)}",
         f"hook_file_paths={b(hook_file_paths)}",
         f"hook_window_text={b(hook_window_text)}",
+        f"hook_menus={b(hook_menus)}",
         f"hook_fonts={b(hook_fonts)}",
         "",
     ]
@@ -115,6 +121,7 @@ def write_shim_config(
     hook_locale_queries: bool | None = None,
     hook_file_paths: bool | None = None,
     hook_window_text: bool | None = None,
+    hook_menus: bool | None = None,
     hook_fonts: bool | None = None,
 ) -> Path:
     """Write `vn_forge_shim.ini` inside `output_dir` using an optional preset + overrides."""
@@ -133,6 +140,8 @@ def write_shim_config(
         base["hook_file_paths"] = hook_file_paths
     if hook_window_text is not None:
         base["hook_window_text"] = hook_window_text
+    if hook_menus is not None:
+        base["hook_menus"] = hook_menus
     if hook_fonts is not None:
         base["hook_fonts"] = hook_fonts
 
@@ -151,6 +160,7 @@ def write_shim_config(
             hook_locale_queries=base["hook_locale_queries"],
             hook_file_paths=base["hook_file_paths"],
             hook_window_text=base["hook_window_text"],
+            hook_menus=base["hook_menus"],
             hook_fonts=base["hook_fonts"],
         ),
         encoding="utf-8",
@@ -196,6 +206,7 @@ def build_locale_shim(
     hook_locale_queries: bool | None = None,
     hook_file_paths: bool | None = None,
     hook_window_text: bool | None = None,
+    hook_menus: bool | None = None,
     hook_fonts: bool | None = None,
     product_name: str = "vn-forge Locale Compatibility Shim",
     version: str = "1.0.0.0",
@@ -214,15 +225,15 @@ def build_locale_shim(
         }
 
     resolved_arch: str = arch
-    detected_modules: list[str] = list(hook_modules or [])
-    if resolved_arch == "auto":
-        if source_dir:
-            report = assess_locale_compatibility(source_dir)
+    detected_modules: list[str] = list(hook_modules) if hook_modules is not None else []
+    if source_dir and (resolved_arch == "auto" or hook_modules is None):
+        report = assess_locale_compatibility(source_dir)
+        if resolved_arch == "auto":
             resolved_arch = report.get("recommended_arch") or "x86"
-            if not detected_modules and report.get("game_dlls_with_ansi_apis"):
-                detected_modules = list(report["game_dlls_with_ansi_apis"])
-        else:
-            resolved_arch = "x86"
+        if hook_modules is None and report.get("game_dlls_with_ansi_apis"):
+            detected_modules = list(report["game_dlls_with_ansi_apis"])
+    elif resolved_arch == "auto":
+        resolved_arch = "x86"
 
     target_triple = ARCH_TO_RUST_TARGET.get(resolved_arch)
     if not target_triple:
@@ -283,6 +294,7 @@ def build_locale_shim(
         hook_locale_queries=hook_locale_queries,
         hook_file_paths=hook_file_paths,
         hook_window_text=hook_window_text,
+        hook_menus=hook_menus,
         hook_fonts=hook_fonts,
     )
 

@@ -2627,6 +2627,7 @@ name = "vn_forge_patcher"
 version = "0.2.0"
 dependencies = [
  "eframe",
+ "flate2",
  "rfd",
  "serde",
  "serde_json",

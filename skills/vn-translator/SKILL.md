@@ -38,6 +38,9 @@ Read `references/content-policy.md`. Visual novels are **works of fiction** and 
    - **Agent Mode** (you / Codex / Antigravity translate batches directly), or
    - **API Mode** (invoke `translate_batch_api` against DeepSeek / OpenRouter / LM Studio / OpenAI), or
    - **Hybrid** (API for bulk drafts + Agent for review/flagged lines).
+5. **UI & Menu Graphics Scope (from `work/meta.json` `extra.ui_audit`):**
+   - Confirm that text-based system menus (`Menus.tjs`, `YesNoDialog.tjs`, `screens.rpy`, etc.) are included in the translation scope.
+   - If `extra.ui_audit.ui_image_candidates_count > 0`, list the detected graphical UI categories (e.g. title screen buttons, save/load, config, gallery) and ask whether the user wants to **keep menu images as-is** (faster) or **localize graphical menu images too**.
 
 Wait for user confirmation, save updated decisions to `work/glossary.json`, and call `set_run_stage(work_dir, "user_confirmed", user_checkpoint_approved=true)`.
 

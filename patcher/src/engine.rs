@@ -1,3 +1,4 @@
+use flate2::read::ZlibDecoder;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -104,9 +105,20 @@ impl PayloadSource {
 
     pub fn read_bytes(&self, rel: &str) -> Result<Vec<u8>, String> {
         match self {
-            PayloadSource::Embedded => embedded::get_embedded_file(rel)
-                .map(|slice| slice.to_vec())
-                .ok_or_else(|| format!("Missing embedded payload entry: {rel}")),
+            PayloadSource::Embedded => {
+                let (slice, is_compressed) = embedded::get_embedded_file(rel)
+                    .ok_or_else(|| format!("Missing embedded payload entry: {rel}"))?;
+                if is_compressed {
+                    let mut decoder = ZlibDecoder::new(slice);
+                    let mut out = Vec::new();
+                    decoder
+                        .read_to_end(&mut out)
+                        .map_err(|e| format!("Failed decompressing embedded entry '{rel}': {e}"))?;
+                    Ok(out)
+                } else {
+                    Ok(slice.to_vec())
+                }
+            }
             PayloadSource::Directory(dir) => {
                 let path = dir.join(rel);
                 fs::read(&path).map_err(|e| format!("Cannot read payload file {}: {e}", path.display()))

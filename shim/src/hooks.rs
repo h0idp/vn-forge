@@ -1,4 +1,4 @@
-//! Win32 locale, codepage, ANSI->Wide path/window, and GDI font hooks.
+//! Win32 locale, codepage, ANSI->Wide path/window/menu, and GDI font hooks.
 
 #![cfg(target_os = "windows")]
 
@@ -13,6 +13,17 @@ const CP_THREAD_ACP: u32 = 3;
 const FR_PRIVATE: u32 = 0x10;
 const INVALID_HANDLE_VALUE: *mut c_void = (-1isize) as *mut c_void;
 const INVALID_FILE_ATTRIBUTES: u32 = 0xFFFF_FFFF;
+
+// Menu flags for InsertMenuA / AppendMenuA / ModifyMenuA
+const MF_BITMAP: u32 = 0x0004;
+const MF_OWNERDRAW: u32 = 0x0100;
+const MF_SEPARATOR: u32 = 0x0800;
+const MF_NON_STRING_MASK: u32 = MF_BITMAP | MF_OWNERDRAW | MF_SEPARATOR;
+
+// Menu item info flags for InsertMenuItemA / SetMenuItemInfoA
+const MIIM_TYPE: u32 = 0x0000_0010;
+const MIIM_STRING: u32 = 0x0000_0040;
+const MFT_NON_STRING_MASK: u32 = MF_BITMAP | MF_OWNERDRAW | MF_SEPARATOR;
 
 static CONFIG: OnceLock<ShimConfig> = OnceLock::new();
 
@@ -74,6 +85,61 @@ pub struct LogFontA {
     lf_face_name: [u8; 32],
 }
 
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct LogFontW {
+    lf_height: i32,
+    lf_width: i32,
+    lf_escapement: i32,
+    lf_orientation: i32,
+    lf_weight: i32,
+    lf_italic: u8,
+    lf_underline: u8,
+    lf_strike_out: u8,
+    lf_char_set: u8,
+    lf_out_precision: u8,
+    lf_clip_precision: u8,
+    lf_quality: u8,
+    lf_pitch_and_family: u8,
+    lf_face_name: [u16; 32],
+}
+
+/// Exact Win32 `MENUITEMINFOA` / `MENUITEMINFOW` binary layout (identical offsets on x86 and x64).
+/// Note: Legacy Win95/Delphi/KiriKiri apps may pass a smaller `cb_size` (omitting `hbmp_item`).
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct MenuItemInfoA {
+    cb_size: u32,
+    f_mask: u32,
+    f_type: u32,
+    f_state: u32,
+    w_id: u32,
+    h_sub_menu: *mut c_void,
+    hbmp_checked: *mut c_void,
+    hbmp_unchecked: *mut c_void,
+    dw_item_data: usize,
+    dw_type_data: *mut u8,
+    cch: u32,
+    hbmp_item: *mut c_void,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+struct MenuItemInfoW {
+    cb_size: u32,
+    f_mask: u32,
+    f_type: u32,
+    f_state: u32,
+    w_id: u32,
+    h_sub_menu: *mut c_void,
+    hbmp_checked: *mut c_void,
+    hbmp_unchecked: *mut c_void,
+    dw_item_data: usize,
+    dw_type_data: *mut u16,
+    cch: u32,
+    hbmp_item: *mut c_void,
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     fn GetModuleHandleW(lpModuleName: *const u16) -> *mut c_void;
@@ -107,13 +173,17 @@ extern "system" {
         dw_flags_and_attributes: u32,
         h_template_file: *mut c_void,
     ) -> *mut c_void;
-    fn FindFirstFileW(lp_file_name: *const u16, lp_find_file_data: *mut Win32FindDataW) -> *mut c_void;
+    fn FindFirstFileW(
+        lp_file_name: *const u16,
+        lp_find_file_data: *mut Win32FindDataW,
+    ) -> *mut c_void;
+    fn FindNextFileW(h_find_file: *mut c_void, lp_find_file_data: *mut Win32FindDataW) -> i32;
     fn GetFileAttributesW(lp_file_name: *const u16) -> u32;
 }
 
 #[link(name = "gdi32")]
 extern "system" {
-    fn CreateFontA(
+    fn CreateFontW(
         c_height: i32,
         c_width: i32,
         c_escapement: i32,
@@ -127,9 +197,9 @@ extern "system" {
         i_clip_precision: u32,
         i_quality: u32,
         i_pitch_and_family: u32,
-        psz_face_name: *const u8,
+        psz_face_name: *const u16,
     ) -> *mut c_void;
-    fn CreateFontIndirectA(lplf: *const LogFontA) -> *mut c_void;
+    fn CreateFontIndirectW(lplf: *const LogFontW) -> *mut c_void;
     fn AddFontResourceExW(name: *const u16, fl: u32, res: *mut c_void) -> i32;
 }
 
@@ -156,6 +226,45 @@ extern "system" {
         h_instance: *mut c_void,
         lp_param: *mut c_void,
     ) -> *mut c_void;
+    fn InsertMenuW(
+        h_menu: *mut c_void,
+        u_position: u32,
+        u_flags: u32,
+        u_id_new_item: usize,
+        lp_new_item: *const u16,
+    ) -> i32;
+    fn AppendMenuW(
+        h_menu: *mut c_void,
+        u_flags: u32,
+        u_id_new_item: usize,
+        lp_new_item: *const u16,
+    ) -> i32;
+    fn ModifyMenuW(
+        h_menu: *mut c_void,
+        u_position: u32,
+        u_flags: u32,
+        u_id_new_item: usize,
+        lp_new_item: *const u16,
+    ) -> i32;
+    fn InsertMenuItemW(
+        h_menu: *mut c_void,
+        item: u32,
+        f_by_position: i32,
+        lpmi: *const MenuItemInfoW,
+    ) -> i32;
+    fn SetMenuItemInfoW(
+        h_menu: *mut c_void,
+        item: u32,
+        f_by_position: i32,
+        lpmi: *const MenuItemInfoW,
+    ) -> i32;
+    fn GetMenuStringW(
+        h_menu: *mut c_void,
+        u_id_item: u32,
+        lp_string: *mut u16,
+        cch_max: i32,
+        flags: u32,
+    ) -> i32;
 }
 
 unsafe fn ansi_to_wide_nul(ptr: *const u8, cp: u32) -> Option<Vec<u16>> {
@@ -189,6 +298,19 @@ unsafe fn wide_buf_to_ansi_buf(src: &[u16], dst: &mut [u8], cp: u32) {
     if let Some(last) = dst.last_mut() {
         *last = 0;
     }
+}
+
+unsafe fn copy_find_data_w_to_a(data_w: &Win32FindDataW, out: &mut Win32FindDataA, cp: u32) {
+    out.file_attributes = data_w.file_attributes;
+    out.creation_time = data_w.creation_time;
+    out.last_access_time = data_w.last_access_time;
+    out.last_write_time = data_w.last_write_time;
+    out.file_size_high = data_w.file_size_high;
+    out.file_size_low = data_w.file_size_low;
+    out.reserved0 = data_w.reserved0;
+    out.reserved1 = data_w.reserved1;
+    wide_buf_to_ansi_buf(&data_w.file_name, &mut out.file_name, cp);
+    wide_buf_to_ansi_buf(&data_w.alternate_file_name, &mut out.alternate_file_name, cp);
 }
 
 // --- Locale & CodePage hooks ---
@@ -306,23 +428,24 @@ unsafe extern "system" fn hook_find_first_file_a(
     let mut data_w: Win32FindDataW = std::mem::zeroed();
     let handle = FindFirstFileW(wide.as_ptr(), &mut data_w);
     if handle != INVALID_HANDLE_VALUE {
-        let out = &mut *lp_find_file_data;
-        out.file_attributes = data_w.file_attributes;
-        out.creation_time = data_w.creation_time;
-        out.last_access_time = data_w.last_access_time;
-        out.last_write_time = data_w.last_write_time;
-        out.file_size_high = data_w.file_size_high;
-        out.file_size_low = data_w.file_size_low;
-        out.reserved0 = data_w.reserved0;
-        out.reserved1 = data_w.reserved1;
-        wide_buf_to_ansi_buf(&data_w.file_name, &mut out.file_name, cfg().codepage);
-        wide_buf_to_ansi_buf(
-            &data_w.alternate_file_name,
-            &mut out.alternate_file_name,
-            cfg().codepage,
-        );
+        copy_find_data_w_to_a(&data_w, &mut *lp_find_file_data, cfg().codepage);
     }
     handle
+}
+
+unsafe extern "system" fn hook_find_next_file_a(
+    h_find_file: *mut c_void,
+    lp_find_file_data: *mut Win32FindDataA,
+) -> i32 {
+    if lp_find_file_data.is_null() {
+        return 0;
+    }
+    let mut data_w: Win32FindDataW = std::mem::zeroed();
+    let ok = FindNextFileW(h_find_file, &mut data_w);
+    if ok != 0 {
+        copy_find_data_w_to_a(&data_w, &mut *lp_find_file_data, cfg().codepage);
+    }
+    ok
 }
 
 unsafe extern "system" fn hook_get_file_attributes_a(lp_file_name: *const u8) -> u32 {
@@ -332,7 +455,7 @@ unsafe extern "system" fn hook_get_file_attributes_a(lp_file_name: *const u8) ->
     GetFileAttributesW(wide.as_ptr())
 }
 
-// --- Window text ANSI -> Wide hooks ---
+// --- Window text & MessageBox ANSI -> Wide hooks ---
 
 unsafe extern "system" fn hook_set_window_text_a(hwnd: *mut c_void, lp_string: *const u8) -> i32 {
     let wide = ansi_to_wide_nul(lp_string, cfg().codepage);
@@ -400,7 +523,168 @@ unsafe extern "system" fn hook_create_window_ex_a(
     )
 }
 
-// --- GDI Font hooks ---
+// --- Native Win32 Menu ANSI -> Wide hooks (prevents menu bar mojibake in KiriKiri/VCL/etc.) ---
+
+unsafe fn menu_item_info_a_to_w(
+    lpmi: *const MenuItemInfoA,
+) -> Option<(MenuItemInfoW, Option<Vec<u16>>)> {
+    if lpmi.is_null() {
+        return None;
+    }
+    let src_cb = (*lpmi).cb_size as usize;
+    let full_cb = std::mem::size_of::<MenuItemInfoW>();
+    // Minimum valid MENUITEMINFO size is up through `cch` (44 bytes on x86, 72 bytes on x64).
+    if src_cb < 40 || src_cb > full_cb {
+        return None;
+    }
+    let mut dst: MenuItemInfoW = std::mem::zeroed();
+    std::ptr::copy_nonoverlapping(
+        lpmi as *const u8,
+        &mut dst as *mut MenuItemInfoW as *mut u8,
+        src_cb,
+    );
+
+    let has_string = (dst.f_mask & MIIM_STRING) != 0
+        || ((dst.f_mask & MIIM_TYPE) != 0 && (dst.f_type & MFT_NON_STRING_MASK) == 0);
+
+    let mut wide_buf: Option<Vec<u16>> = None;
+    if has_string && !dst.dw_type_data.is_null() {
+        let src_ptr = dst.dw_type_data as *const u8;
+        if let Some(mut w) = ansi_to_wide_nul(src_ptr, cfg().codepage) {
+            dst.dw_type_data = w.as_mut_ptr();
+            dst.cch = w.len().saturating_sub(1) as u32;
+            wide_buf = Some(w);
+        }
+    }
+    Some((dst, wide_buf))
+}
+
+unsafe extern "system" fn hook_insert_menu_a(
+    h_menu: *mut c_void,
+    u_position: u32,
+    u_flags: u32,
+    u_id_new_item: usize,
+    lp_new_item: *const u8,
+) -> i32 {
+    if (u_flags & MF_NON_STRING_MASK) != 0 || lp_new_item.is_null() {
+        return InsertMenuW(
+            h_menu,
+            u_position,
+            u_flags,
+            u_id_new_item,
+            lp_new_item as *const u16,
+        );
+    }
+    let wide = ansi_to_wide_nul(lp_new_item, cfg().codepage);
+    let ptr = wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    InsertMenuW(h_menu, u_position, u_flags, u_id_new_item, ptr)
+}
+
+unsafe extern "system" fn hook_append_menu_a(
+    h_menu: *mut c_void,
+    u_flags: u32,
+    u_id_new_item: usize,
+    lp_new_item: *const u8,
+) -> i32 {
+    if (u_flags & MF_NON_STRING_MASK) != 0 || lp_new_item.is_null() {
+        return AppendMenuW(h_menu, u_flags, u_id_new_item, lp_new_item as *const u16);
+    }
+    let wide = ansi_to_wide_nul(lp_new_item, cfg().codepage);
+    let ptr = wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    AppendMenuW(h_menu, u_flags, u_id_new_item, ptr)
+}
+
+unsafe extern "system" fn hook_modify_menu_a(
+    h_menu: *mut c_void,
+    u_position: u32,
+    u_flags: u32,
+    u_id_new_item: usize,
+    lp_new_item: *const u8,
+) -> i32 {
+    if (u_flags & MF_NON_STRING_MASK) != 0 || lp_new_item.is_null() {
+        return ModifyMenuW(
+            h_menu,
+            u_position,
+            u_flags,
+            u_id_new_item,
+            lp_new_item as *const u16,
+        );
+    }
+    let wide = ansi_to_wide_nul(lp_new_item, cfg().codepage);
+    let ptr = wide.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    ModifyMenuW(h_menu, u_position, u_flags, u_id_new_item, ptr)
+}
+
+unsafe extern "system" fn hook_insert_menu_item_a(
+    h_menu: *mut c_void,
+    item: u32,
+    f_by_position: i32,
+    lpmi: *const MenuItemInfoA,
+) -> i32 {
+    let Some((info_w, _keep_alive)) = menu_item_info_a_to_w(lpmi) else {
+        return 0;
+    };
+    InsertMenuItemW(h_menu, item, f_by_position, &info_w)
+}
+
+unsafe extern "system" fn hook_set_menu_item_info_a(
+    h_menu: *mut c_void,
+    item: u32,
+    f_by_position: i32,
+    lpmi: *const MenuItemInfoA,
+) -> i32 {
+    let Some((info_w, _keep_alive)) = menu_item_info_a_to_w(lpmi) else {
+        return 0;
+    };
+    SetMenuItemInfoW(h_menu, item, f_by_position, &info_w)
+}
+
+unsafe extern "system" fn hook_get_menu_string_a(
+    h_menu: *mut c_void,
+    u_id_item: u32,
+    lp_string: *mut u8,
+    cch_max: i32,
+    flags: u32,
+) -> i32 {
+    let wlen = GetMenuStringW(h_menu, u_id_item, std::ptr::null_mut(), 0, flags);
+    if wlen <= 0 {
+        if !lp_string.is_null() && cch_max > 0 {
+            *lp_string = 0;
+        }
+        return 0;
+    }
+    let mut wbuf = vec![0u16; (wlen + 2) as usize];
+    let got = GetMenuStringW(h_menu, u_id_item, wbuf.as_mut_ptr(), wbuf.len() as i32, flags);
+    if got <= 0 {
+        if !lp_string.is_null() && cch_max > 0 {
+            *lp_string = 0;
+        }
+        return 0;
+    }
+    let cp = cfg().codepage;
+    if lp_string.is_null() || cch_max <= 0 {
+        let bytes = WideCharToMultiByte(
+            cp,
+            0,
+            wbuf.as_ptr(),
+            got,
+            std::ptr::null_mut(),
+            0,
+            std::ptr::null(),
+            std::ptr::null_mut(),
+        );
+        return bytes.max(0);
+    }
+    let dst = std::slice::from_raw_parts_mut(lp_string, cch_max as usize);
+    wide_buf_to_ansi_buf(&wbuf[..(got as usize + 1)], dst, cp);
+    let mut out_len = 0usize;
+    while out_len < dst.len() && dst[out_len] != 0 {
+        out_len += 1;
+    }
+    out_len as i32
+}
+
+// --- GDI Font ANSI -> Wide hooks (fixes Shift-JIS font faces like "ＭＳ 明朝" on non-JP Windows) ---
 
 unsafe extern "system" fn hook_create_font_a(
     c_height: i32,
@@ -424,16 +708,17 @@ unsafe extern "system" fn hook_create_font_a(
     } else {
         i_char_set
     };
-    let mut face_buf = [0u8; 32];
-    let face_ptr = if !c.face_name.is_empty() {
-        let bytes = c.face_name.as_bytes();
-        let n = bytes.len().min(31);
-        face_buf[..n].copy_from_slice(&bytes[..n]);
-        face_buf.as_ptr()
+    let wide_face: Option<Vec<u16>> = if !c.face_name.is_empty() {
+        let mut w: Vec<u16> = c.face_name.encode_utf16().collect();
+        w.push(0);
+        Some(w)
+    } else if !psz_face_name.is_null() {
+        ansi_to_wide_nul(psz_face_name, if c.codepage != 0 { c.codepage } else { CP_ACP })
     } else {
-        psz_face_name
+        None
     };
-    CreateFontA(
+    let face_ptr = wide_face.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
+    CreateFontW(
         c_height,
         c_width,
         c_escapement,
@@ -453,20 +738,46 @@ unsafe extern "system" fn hook_create_font_a(
 
 unsafe extern "system" fn hook_create_font_indirect_a(lplf: *const LogFontA) -> *mut c_void {
     if lplf.is_null() {
-        return CreateFontIndirectA(lplf);
+        return CreateFontIndirectW(std::ptr::null());
     }
     let c = cfg();
-    let mut lf = *lplf;
-    if c.charset >= 0 {
-        lf.lf_char_set = c.charset as u8;
-    }
+    let src = &*lplf;
+    let mut lf_w = LogFontW {
+        lf_height: src.lf_height,
+        lf_width: src.lf_width,
+        lf_escapement: src.lf_escapement,
+        lf_orientation: src.lf_orientation,
+        lf_weight: src.lf_weight,
+        lf_italic: src.lf_italic,
+        lf_underline: src.lf_underline,
+        lf_strike_out: src.lf_strike_out,
+        lf_char_set: if c.charset >= 0 {
+            c.charset as u8
+        } else {
+            src.lf_char_set
+        },
+        lf_out_precision: src.lf_out_precision,
+        lf_clip_precision: src.lf_clip_precision,
+        lf_quality: src.lf_quality,
+        lf_pitch_and_family: src.lf_pitch_and_family,
+        lf_face_name: [0u16; 32],
+    };
+
     if !c.face_name.is_empty() {
-        lf.lf_face_name.fill(0);
-        let bytes = c.face_name.as_bytes();
-        let n = bytes.len().min(31);
-        lf.lf_face_name[..n].copy_from_slice(&bytes[..n]);
+        for (i, u) in c.face_name.encode_utf16().take(31).enumerate() {
+            lf_w.lf_face_name[i] = u;
+        }
+    } else if src.lf_face_name[0] != 0 {
+        let mut nul_buf = [0u8; 33];
+        nul_buf[..32].copy_from_slice(&src.lf_face_name);
+        let cp = if c.codepage != 0 { c.codepage } else { CP_ACP };
+        if let Some(wide) = ansi_to_wide_nul(nul_buf.as_ptr(), cp) {
+            for (i, &u) in wide.iter().take(31).enumerate() {
+                lf_w.lf_face_name[i] = u;
+            }
+        }
     }
-    CreateFontIndirectA(&lf)
+    CreateFontIndirectW(&lf_w)
 }
 
 unsafe fn module_dir(hmodule: *mut c_void) -> Option<PathBuf> {
@@ -567,6 +878,11 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
         });
         specs.push(HookSpec {
             dll_lower: "kernel32.dll",
+            func_name: "FindNextFileA",
+            replacement: hook_find_next_file_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "kernel32.dll",
             func_name: "GetFileAttributesA",
             replacement: hook_get_file_attributes_a as *const () as usize,
         });
@@ -588,7 +904,39 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
             replacement: hook_create_window_ex_a as *const () as usize,
         });
     }
-    if c.hook_fonts && (c.charset >= 0 || !c.face_name.is_empty()) {
+    if c.codepage != 0 && c.hook_menus {
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "InsertMenuA",
+            replacement: hook_insert_menu_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "AppendMenuA",
+            replacement: hook_append_menu_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ModifyMenuA",
+            replacement: hook_modify_menu_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "InsertMenuItemA",
+            replacement: hook_insert_menu_item_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "SetMenuItemInfoA",
+            replacement: hook_set_menu_item_info_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "GetMenuStringA",
+            replacement: hook_get_menu_string_a as *const () as usize,
+        });
+    }
+    if c.hook_fonts && (c.codepage != 0 || c.charset >= 0 || !c.face_name.is_empty()) {
         specs.push(HookSpec {
             dll_lower: "gdi32.dll",
             func_name: "CreateFontA",

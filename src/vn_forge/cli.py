@@ -24,6 +24,7 @@ from .re_tools import (
 from .schemas import ProjectMeta, ScriptDocument
 from .smoke_test import smoke_test_game
 from .tool_manager import install_common_tools, run_managed_tool
+from .ui_audit import audit_ui_assets
 from .validator import validate_document
 
 
@@ -118,6 +119,11 @@ def main(argv: list[str] | None = None) -> int:
 
     p_lc = sub.add_parser("check-locale", help="Assess whether a game directory risks requiring Locale Emulator on modern Windows.")
     p_lc.add_argument("source_dir")
+
+    p_ui = sub.add_parser("audit-ui", help="Audit system UI scripts, Win32 menu APIs, and graphical menu images.")
+    p_ui.add_argument("scan_dir", help="Unpacked or game directory to scan for UI scripts and images.")
+    p_ui.add_argument("--original", default=None, help="Original game directory (for PE menu API & .xp3 inspection).")
+    p_ui.add_argument("--work-dir", default=None, help="Workspace directory (to cross-check work/scripts.json coverage).")
 
     p_sh = sub.add_parser("build-shim", help="Compile zero-Locale-Emulator proxy DLL (`version.dll`) + `vn_forge_shim.ini` into output_dir.")
     p_sh.add_argument("output_dir")
@@ -234,6 +240,14 @@ def main(argv: list[str] | None = None) -> int:
         return 0 if res["ok"] else 1
     elif args.command == "check-locale":
         _print_json(assess_locale_compatibility(args.source_dir))
+    elif args.command == "audit-ui":
+        _print_json(
+            audit_ui_assets(
+                scan_dir=args.scan_dir,
+                original_dir=args.original,
+                work_dir=args.work_dir,
+            )
+        )
     elif args.command == "build-shim":
         res = build_locale_shim(
             output_dir=args.output_dir,

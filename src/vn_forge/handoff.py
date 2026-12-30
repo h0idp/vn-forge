@@ -17,16 +17,18 @@ from .schemas import utc_now_iso
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PATCHER_DIR = REPO_ROOT / "patcher"
 
-RUNTIME_LOG_SUFFIXES = (".console.log", ".dmp", ".tmp")
+RUNTIME_LOG_SUFFIXES = (".console.log", ".dmp", ".tmp", ".ksd", ".save")
 RUNTIME_LOG_NAMES = {
     "traceback.txt",
     "log.txt",
     "errors.txt",
     "output_log.txt",
     "crash.log",
+    "persistent",
     "thumbs.db",
     "desktop.ini",
 }
+RUNTIME_EPHEMERAL_DIR_PREFIXES = ("savedata/", "saves/", "shader_cache/")
 
 
 def sanitize_exe_stem(title: str) -> str:
@@ -46,7 +48,10 @@ def normalize_win_version(version: str) -> str:
 
 
 def _is_ephemeral_runtime_artifact(rel_posix: str) -> bool:
-    name = rel_posix.rsplit("/", 1)[-1].lower()
+    low = rel_posix.lower()
+    if any(low.startswith(pref) for pref in RUNTIME_EPHEMERAL_DIR_PREFIXES):
+        return True
+    name = low.rsplit("/", 1)[-1]
     if name in RUNTIME_LOG_NAMES:
         return True
     return any(name.endswith(suf) for suf in RUNTIME_LOG_SUFFIXES)
@@ -198,6 +203,7 @@ def build_patch_manifest(
     modified_files: list[dict[str, Any]] = []
     added_files: list[dict[str, Any]] = []
     source_integrity: dict[str, str] = {}
+    warnings: list[str] = []
 
     for patched_file in sorted(patch_root.rglob("*")):
         if not patched_file.is_file():
@@ -237,6 +243,17 @@ def build_patch_manifest(
                 if use_xor_diff:
                     diff_bytes = _make_xor_diff(orig_file.read_bytes(), patched_file.read_bytes())
                     dst.write_bytes(diff_bytes)
+                    # Warn when a huge repacked archive shifts offsets and yields a high-entropy diff
+                    if len(diff_bytes) >= 20 * 1024 * 1024:
+                        sample = diff_bytes[: min(len(diff_bytes), 2 * 1024 * 1024)]
+                        nonzero_ratio = sum(1 for b in sample if b != 0) / max(len(sample), 1)
+                        if nonzero_ratio > 0.40:
+                            warnings.append(
+                                f"Large high-entropy XOR diff on '{rel}' ({len(diff_bytes) / (1024*1024):.1f} MB, "
+                                f"{nonzero_ratio:.0%} non-zero). Full archive repacking shifted internal offsets and will bloat "
+                                "the self-contained patcher .exe. Prefer engine override archives (e.g. KiriKiri patch.xp3 "
+                                "after fixing '#' -> '>' in Initialize.tjs) or offset-preserving surgical patching."
+                            )
                 else:
                     shutil.copy2(patched_file, dst)
             modified_files.append(
@@ -277,6 +294,7 @@ def build_patch_manifest(
         "added_count": len(added_files),
         "modified_files": modified_files,
         "added_files": added_files,
+        "warnings": warnings,
     }
 
     out = Path(output_path)

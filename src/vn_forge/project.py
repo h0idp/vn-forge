@@ -174,6 +174,7 @@ def init_project(
             work_dir,
             "manifest_verified",
             f"Initialized project '{resolved_title}' ({man['file_count']} files indexed)",
+            project_id=resolved_id,
         )
         engine_info = detect_engine(effective_source_dir)
         locale_compat = assess_locale_compatibility(effective_source_dir)

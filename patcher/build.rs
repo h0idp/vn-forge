@@ -1,6 +1,9 @@
 use std::env;
 use std::fs;
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 
 fn collect_files(root: &Path, cur: &Path, out: &mut Vec<String>) {
     let Ok(entries) = fs::read_dir(cur) else {
@@ -58,23 +61,43 @@ fn main() {
             "pub const EMBEDDED_MANIFEST: Option<&'static [u8]> = Some(include_bytes!({}));\n",
             rust_raw_str(&manifest_path.to_string_lossy())
         ));
-        payload_rs.push_str("pub fn get_embedded_file(rel: &str) -> Option<&'static [u8]> {\n");
+        let z_dir = out_dir.join("embedded_z");
+        if z_dir.exists() {
+            let _ = fs::remove_dir_all(&z_dir);
+        }
+        fs::create_dir_all(&z_dir).expect("failed to create embedded_z dir");
+
+        payload_rs.push_str("pub fn get_embedded_file(rel: &str) -> Option<(&'static [u8], bool)> {\n");
         payload_rs.push_str("    let norm = rel.replace('\\\\', \"/\");\n");
         payload_rs.push_str("    match norm.as_str() {\n");
-        for rel in &rel_files {
+        for (idx, rel) in rel_files.iter().enumerate() {
             let abs = embed_dir.join(rel);
             println!("cargo:rerun-if-changed={}", abs.display());
-            payload_rs.push_str(&format!(
-                "        {} => Some(include_bytes!({})),\n",
-                rust_raw_str(rel),
-                rust_raw_str(&abs.to_string_lossy())
-            ));
+            let raw = fs::read(&abs).expect("failed reading payload file to embed");
+            let mut enc = ZlibEncoder::new(Vec::new(), Compression::default());
+            enc.write_all(&raw).expect("failed compressing payload file");
+            let compressed = enc.finish().expect("failed finalizing zlib stream");
+            if compressed.len() < raw.len() {
+                let z_path = z_dir.join(format!("blob_{idx:04}.z"));
+                fs::write(&z_path, &compressed).expect("failed writing compressed payload blob");
+                payload_rs.push_str(&format!(
+                    "        {} => Some((include_bytes!({}), true)),\n",
+                    rust_raw_str(rel),
+                    rust_raw_str(&z_path.to_string_lossy())
+                ));
+            } else {
+                payload_rs.push_str(&format!(
+                    "        {} => Some((include_bytes!({}), false)),\n",
+                    rust_raw_str(rel),
+                    rust_raw_str(&abs.to_string_lossy())
+                ));
+            }
         }
         payload_rs.push_str("        _ => None,\n    }\n}\n");
     } else {
         payload_rs.push_str("#[allow(dead_code)]\npub const HAS_EMBEDDED_PAYLOAD: bool = false;\n");
         payload_rs.push_str("pub const EMBEDDED_MANIFEST: Option<&'static [u8]> = None;\n");
-        payload_rs.push_str("pub fn get_embedded_file(_rel: &str) -> Option<&'static [u8]> { None }\n");
+        payload_rs.push_str("pub fn get_embedded_file(_rel: &str) -> Option<(&'static [u8], bool)> { None }\n");
     }
     fs::write(out_dir.join("embedded_payload.rs"), payload_rs)
         .expect("failed to write embedded_payload.rs");

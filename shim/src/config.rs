@@ -8,7 +8,7 @@ pub struct ShimConfig {
     pub lcid: u32,
     /// GDI font charset override (-1 = keep original, 0 = ANSI, 1 = DEFAULT, 128 = SHIFTJIS).
     pub charset: i32,
-    /// Optional replacement font face name (ASCII/UTF-8, max 31 bytes for LOGFONTA).
+    /// Optional replacement font face name (UTF-8, converted to UTF-16 for CreateFont*W).
     pub face_name: String,
     /// Optional relative path to a private TTF/OTF font file loaded via AddFontResourceExW(FR_PRIVATE).
     pub private_font: String,
@@ -18,6 +18,7 @@ pub struct ShimConfig {
     pub hook_locale_queries: bool,
     pub hook_file_paths: bool,
     pub hook_window_text: bool,
+    pub hook_menus: bool,
     pub hook_fonts: bool,
 }
 
@@ -34,6 +35,7 @@ impl Default for ShimConfig {
             hook_locale_queries: true,
             hook_file_paths: true,
             hook_window_text: true,
+            hook_menus: true,
             hook_fonts: true,
         }
     }
@@ -111,6 +113,9 @@ impl ShimConfig {
                 ("compat", "hook_window_text") => {
                     cfg.hook_window_text = parse_bool(val, cfg.hook_window_text);
                 }
+                ("compat", "hook_menus") => {
+                    cfg.hook_menus = parse_bool(val, cfg.hook_menus);
+                }
                 ("compat", "hook_fonts") => {
                     cfg.hook_fonts = parse_bool(val, cfg.hook_fonts);
                 }
@@ -143,6 +148,7 @@ hook_multibyte = true
 hook_locale_queries = true
 hook_file_paths = false
 hook_window_text = true
+hook_menus = true
 hook_fonts = true
 "#;
         let cfg = ShimConfig::parse_ini(ini);
@@ -152,7 +158,11 @@ hook_fonts = true
         assert_eq!(cfg.face_name, "Noto Sans");
         assert_eq!(cfg.private_font, r"fonts\NotoSans-Regular.ttf");
         assert!(cfg.hook_multibyte);
+        assert!(cfg.hook_locale_queries);
         assert!(!cfg.hook_file_paths);
+        assert!(cfg.hook_window_text);
+        assert!(cfg.hook_menus);
+        assert!(cfg.hook_fonts);
     }
 
     #[test]
@@ -162,6 +172,6 @@ hook_fonts = true
         assert_eq!(cfg.lcid, 1041);
         assert_eq!(cfg.charset, -1);
         assert!(cfg.face_name.is_empty());
-        assert!(cfg.hook_file_paths);
+        assert!(cfg.hook_menus);
     }
 }
