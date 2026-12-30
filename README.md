@@ -4,7 +4,7 @@
 
 [Leer en español → `README.es.md`](README.es.md)
 
-`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **28 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), and a **standalone Rust GUI patcher** (`patcher/`).
+`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **32 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
 
 > **Fiction-Neutral Policy:** `vn-forge` is designed for translating **works of fiction** faithfully (drama, mystery, horror, thriller, romance, psychological fiction, and 18+/eroge visual novels) without self-censorship, moralizing, or sanitizing dialogue.
 
@@ -16,13 +16,13 @@ Traditional single-pass MTL tools (like basic line-by-line auto-translators) bre
 
 1. **Read-Only Source Integrity:** Generates a SHA-256 manifest (`source_manifest.json`) before touching anything and re-verifies originals before handoff.
 2. **Mandatory Round-Trip Gate:** Extracts unmodified text, re-injects it unchanged, and verifies parity before translating a single line.
-3. **Engine Registry + Built-In Reverse-Engineering Tools + Live Growth:** Ships fingerprints for **19 visual novel engines**, native Python adapters for **Ren'Py**, **RPG Maker MV/MZ**, and **JSON/TSV**, external CLI recipes for major Japanese engines, plus binary/PE/encoding inspectors (`inspect_binary_headers_tool`, `inspect_pe_imports_tool`, `scan_text_encodings_tool`). Unknown engines are scaffolded into `engines/quarantine/` + `engines/playbooks/`, verified via round-trip, promoted, and packaged into a clean Git branch/PR (`prepare_engine_contribution_tool`) so `vn-forge` grows with every newly analyzed engine.
+3. **Engine Registry + Auto-Managed External Tools + Live Growth:** Ships fingerprints for **19 visual novel engines**, native Python adapters for **Ren'Py**, **RPG Maker MV/MZ**, and **JSON/TSV**, plus one-command installation (`vn-forge install-tools` / `install_external_tools_tool`) of common open-source extraction tools (**VNTextPatch**, **GARbro-Mod**, **rpatool**, **unrpyc**, **UberWolfCli**, **WolfTL**, and opt-in **pylivemaker**) into local gitignored `tools/bin/`. For unknown engines, `vn-reverse-engineer` researches existing community tools (registering them in `tools/catalog.json`) or builds a custom adapter in `engines/quarantine/` + `engines/playbooks/`, verifies round-trip, promotes it, and prepares a clean Git branch/PR (`prepare_engine_contribution_tool`).
 4. **VNDB Seeding + Translation Memory:** Pre-fills character names, genders, and roles from the VNDB Kana API v2, and reuses exact/fuzzy matches from a local Translation Memory (`tm.json`).
 5. **Single User Checkpoint:** After analyzing a sample and seeding the glossary, the translator pauses **once** to confirm locale, honorifics policy, character table, and execution mode (**Agent**, **API**, or **Hybrid**).
 6. **Scene Batching + Dynamic Glossary + Cache-Friendly Prefix:** Splits scripts by scene with a sliding context window, injects only terms/characters present in the current batch, and produces a deterministic `shared_prefix.md` for prompt caching.
 7. **Multi-Language Support (15 Bundled Locales + Any Custom Target):** Ships CC0-1.0 source notes and target guides/notes for **15 languages** (`ar`, `de`, `en`, `es`, `fr`, `hi`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `tr`, `zh-hans`, `zh-hant`), including RTL (`ar`) and Indic shaping (`hi`), plus `_template.md` for bootstrapping any other language. Resolved via `get_locale_guides` and `vn-forge locales <src> <tgt>`.
 8. **Deterministic Automated QA Gates + Static Font Coverage Audit:** Blocks handoff on tag mismatches, length overflows, forbidden newlines/tabs, residual source-script characters (CJK, Hangul, Cyrillic, Arabic, Devanagari, Greek, Hebrew, Thai), or encoding/charmap errors. Includes `audit_font_coverage_tool` (`scripts/audit_font_coverage.py`, MIT) to verify release `.ttf`/`.otf`/`.ttc` Unicode `cmap` coverage before playtesting.
-9. **Standalone Rust GUI Patcher (`patcher/`):** Emits `work/payload/` (`patch_manifest.json` + reversible XOR diffs) consumed by a GUI-only Windows `.exe` (`eframe` + `rfd` + `sha2`) that verifies original SHA-256 hashes, never modifies originals, and verifies every patched file.
+9. **Per-Game Standalone Rust GUI Patcher (`patcher/`):** Emits `work/payload/` (`patch_manifest.json` + reversible XOR diffs) and compiles a dedicated `<GameTitle>-Patch.exe` (`build_rust_patcher_tool` / `vn-forge build-patcher`) embedding the game's title, PE metadata, and `.ico` icon. The GUI-only Windows `.exe` (`eframe` + `rfd` + `sha2`) verifies original SHA-256 hashes, never modifies originals, and verifies every patched file.
 
 ---
 
@@ -47,13 +47,17 @@ vn-forge/
 │   ├── handoff.py               # `patch_manifest.json` + XOR-diff `payload/` builder
 │   ├── locales.py               # BCP-47 locale resolver, RTL detection & script-residue regexes
 │   ├── manifest.py              # Read-only SHA-256 source integrity manifest
-│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (28 tools)
+│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (32 tools)
 │   ├── re_tools.py              # Magic bytes/entropy/XOR, PE32/64 imports & encoding scanners
 │   ├── schemas.py               # Pydantic data contracts
 │   ├── state.py                 # Persistent `run-state.json` tracker
 │   ├── tm.py                    # Local Translation Memory (exact + fuzzy match + prefill)
+│   ├── tool_manager.py          # On-demand external tool downloader, catalog & safe runner
 │   ├── validator.py             # Script-aware deterministic QA gates
 │   └── vndb.py                  # VNDB Kana API v2 client
+├── tools/
+│   ├── catalog.json             # Declarative upstream sources for common VN extraction tools
+│   └── README.md                # Managed tools documentation (`tools/bin/` is gitignored)
 ├── scripts/
 │   ├── audit_font_coverage.py   # Static TTF/OTF/TTC Unicode cmap auditor (MIT, vendored)
 │   └── locate_garbro.ps1        # Windows GARbro auto-locator (MIT, vendored)
@@ -96,6 +100,8 @@ uv run pytest
 
 # CLI quick checks
 uv run vn-forge detect "path/to/game"
+uv run vn-forge install-tools
+uv run vn-forge check-tools
 uv run vn-forge locales ja es-419
 uv run vn-forge roundtrip "examples/sample_renpy" --adapter builtin:renpy
 uv run vn-forge audit-fonts "work" --font "path/to/font.ttf"

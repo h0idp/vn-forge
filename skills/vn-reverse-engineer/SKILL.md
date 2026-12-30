@@ -14,22 +14,27 @@ Invoke this skill when `detect_engine_tool` returns `detected == "unknown"`, whe
 3. **Round-Trip Gate:** No adapter is considered working until an unmodified extract -> re-inject -> extract cycle succeeds with zero corruption and the game boots identically.
 4. **Never Commit Copyrighted Data:** Synthetic tiny fixtures only in `tests/`; never stage `work/`, game binaries, scripts, or secrets.
 
-## Investigation & Self-Growing Workflow
+## Investigation & Self-Growing Workflow (Research First, Build If Needed)
 
 1. **Deterministic Binary & Executable Reconnaissance:**
    - Call `inspect_binary_headers_tool(source_dir)` to inspect magic bytes, Shannon entropy, container signatures, and single-byte XOR key hints.
    - Call `inspect_pe_imports_tool(exe_path)` on the game `.exe`/`.dll` to check architecture (`x86`/`x64`), ASLR, packer sections, and imported text/font/IO Win32 APIs (`CreateFontA/W`, `MultiByteToWideChar`, `CreateFileA/W`, etc.).
    - Call `scan_text_encodings_tool(sample_script_or_pack)` to detect UTF-8, UTF-16LE, or Shift-JIS (CP932) string clusters and inline control tag patterns.
    - Also check `skills/vn-extractor/references/core/investigation.md` and `references/stack-software-system.md` for legacy Windows traps.
-2. **Scaffold Adapter + Technical Playbook:**
-   - Call `scaffold_engine_adapter_tool(engine_id, engine_name, extensions, encoding, files, notes)`.
-   - This creates a parameterized Python adapter skeleton in `engines/quarantine/<engine_id>/adapter.py` and a documentation file in `engines/playbooks/<engine_id>.md`.
-3. **Implement & Document Thoroughly:**
-   - Implement `extract()` and `inject()` in `adapter.py` with zero hardcoded absolute paths or single-title hacks.
+2. **Research Community Tools First (Path A — Reuse Existing Open-Source Tools):**
+   - Before writing a parser from scratch, investigate whether a clean, open-source community extractor/injector already supports this engine (e.g., GitHub releases or PyPI CLI).
+   - Check its license first: never copy GPL-3.0 code into `src/vn_forge/`, though invoking an external CLI via `tools/catalog.json` is fine.
+   - If a reliable open-source tool exists:
+     - Call `register_external_tool_tool(...)` to add its upstream download metadata into `tools/catalog.json`.
+     - Call `install_external_tools_tool([tool_id])` to fetch it into `tools/bin/` and verify it with `run_external_tool_tool(...)`.
+     - Call `scaffold_engine_adapter_tool(...)` so `engines/playbooks/<engine_id>.md` documents the exact tool steps and fingerprint metadata.
+3. **Build Custom Adapter If Proprietary / Unsupported (Path B — Reverse-Engineer):**
+   - If no reliable community tool exists, call `scaffold_engine_adapter_tool(engine_id, engine_name, extensions, encoding, files, notes)`.
+   - Implement `extract()` and `inject()` in `engines/quarantine/<engine_id>/adapter.py` with zero hardcoded absolute paths or single-title hacks.
    - Fill out `engines/playbooks/<engine_id>.md` with exact magic bytes, archive/script structure, inline control tags, font/diacritic/RTL notes, and round-trip notes.
 4. **Verify & Promote:**
    - Run `run_roundtrip_test()` on a clean copy and confirm the re-injected build boots cleanly in-game (including `Q.SAVE`/`Q.LOAD`).
    - Call `promote_adapter(engine_id, roundtrip_verified=true)` so future games on this engine are recognized automatically.
 5. **Grow `vn-forge` (Optional Live Contribution Commit):**
    - Ask the user if they want to package this newly supported engine into a clean Git branch/commit for the repository.
-   - If approved, call `prepare_engine_contribution_tool(engine_id, create_commit=true)` — it allowlists ONLY engine metadata, playbook, adapter, and synthetic tests, creating branch `feat/engine-<engine_id>` ready for `git push` / `gh pr create`.
+   - If approved, call `prepare_engine_contribution_tool(engine_id, create_commit=true)` — it allowlists ONLY `engines/registry.json`, `tools/catalog.json`, playbook, adapter, and synthetic tests (blocking `work/`, `tools/bin/`, and game binaries), creating branch `feat/engine-<engine_id>` ready for `git push` / `gh pr create`.

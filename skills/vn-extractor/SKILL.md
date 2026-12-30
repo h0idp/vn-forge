@@ -24,8 +24,9 @@ You **do not** translate dialogue. Leave all linguistic adaptation to `vn-transl
 1. **Snapshot Source Integrity:** Call `build_source_manifest(source_dir, work_dir)` before touching anything else.
 2. **Fingerprint the Engine:** Call `detect_engine_tool(source_dir)`.
    - If a built-in adapter matches (`builtin:renpy`, `builtin:rpgmaker_mv_mz`, `builtin:json_passthrough`), proceed directly.
-   - Call `get_engine_recipe_tool(engine_id)` and `check_external_tools_tool()` if an external CLI extractor is required (e.g., `VNTextPatch`, `GARbro`, `rpatool`/`unrpyc`, `pylivemaker`, `UberWolf`/`WolfTL`), unpack into `work/unpacked/`, and ingest with `builtin:json_passthrough`.
-   - If `detected == "unknown"` or proprietary, hand off to `vn-reverse-engineer` to inspect binaries, scaffold a quarantined adapter + playbook, pass round-trip, promote, and optionally prepare a clean Git contribution commit.
+   - Call `get_engine_recipe_tool(engine_id)` and `check_external_tools_tool()` if an external CLI extractor is required (e.g., `VNTextPatch`, `GARbro`, `rpatool`/`unrpyc`, `pylivemaker`, `UberWolf`/`WolfTL`).
+   - If any required tool is missing (`available == false`), call `install_external_tools_tool(tool_ids=[...])` to fetch it automatically into `tools/bin/`, then run it with `run_external_tool_tool(tool_id, args, cwd)` into `work/unpacked/` and ingest with `builtin:json_passthrough`.
+   - If `detected == "unknown"` or proprietary, hand off to `vn-reverse-engineer` to research existing community tools or reverse-engineer a custom adapter, document the playbook, pass round-trip, promote, and prepare a clean Git contribution commit so `vn-forge` learns the new engine for future projects.
 3. **Extract & Record Technical Constraints:** Call `extract_scripts(...)` and populate `work/meta.json` accurately:
    - Set `encoding` (`utf-8`, `utf-16-le`, `cp932`, etc.).
    - Set `max_line_chars`, `warn_line_chars`, and `max_choice_chars` based on the engine's textbox width.
@@ -48,4 +49,5 @@ Run this phase only after `vn-translator` reports `qa_passed`:
 2. **Re-inject into Clean Output Build:** Call `reinject_scripts(source_dir, work_dir, output_dir)`.
 3. **Runtime Sanity Check:** Run `audit_font_coverage_tool` on release fonts if applicable, then verify in-game (using `references/core/testing.md` and `references/core/release.md` checklists): title screen, save/load menus, option screens, text wrapping, hotkeys, non-ASCII paths, and target-script glyphs/shaping (`LTR`/`RTL`, diacritics, CJK, Devanagari, etc.).
 4. **Generate Patcher Handoff:** Call `build_patch_handoff(work_dir, source_dir, output_dir, bundle_payload=true, use_xor_diff=true)` to emit `work/payload/` (`patch_manifest.json` + reversible `.xordiff` files) ready for `patcher/vn-forge-patcher.exe`.
-5. **Promote New Adapters (if applicable):** If a custom adapter was created in `engines/quarantine/`, call `promote_adapter(engine_id, roundtrip_verified=true)` only after confirming it has no hardcoded paths or game-specific hacks.
+5. **Compile Per-Game Rust GUI Patcher:** Call `build_rust_patcher_tool(work_dir, icon_path=..., version="1.0.0.0")` to compile a customized `<GameTitle>-Patch.exe` embedding the game's name, PE metadata, and `.ico` icon (auto-detected from `source_dir` if present) alongside `payload/` in `work/release/`.
+6. **Promote New Adapters (if applicable):** If a custom adapter was created in `engines/quarantine/`, call `promote_adapter(engine_id, roundtrip_verified=true)` only after confirming it has no hardcoded paths or game-specific hacks.

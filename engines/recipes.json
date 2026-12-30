@@ -1,0 +1,188 @@
+{
+  "schema_version": "1.0.0",
+  "recipes": {
+    "renpy": {
+      "builtin_adapter": "builtin:renpy",
+      "packed_steps": [
+        "If game/ contains .rpa archives: run_external_tool_tool('rpatool', ['-x', '<archive.rpa>', '-o', 'work/unpacked/'])",
+        "If only .rpyc files exist: run_external_tool_tool('unrpyc', ['work/unpacked/game/'])",
+        "Run extract_scripts(..., adapter_id='builtin:renpy') against work/unpacked/ (or source_dir if .rpy exists)."
+      ],
+      "tools": ["rpatool", "unrpyc"]
+    },
+    "rpgmaker_mv_mz": {
+      "builtin_adapter": "builtin:rpgmaker_mv_mz",
+      "packed_steps": [
+        "Run extract_scripts(..., adapter_id='builtin:rpgmaker_mv_mz') directly against source_dir."
+      ],
+      "tools": []
+    },
+    "kirikiri": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack data.xp3 into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')"
+      ],
+      "inject_steps": [
+        "Run reinject_scripts(source_dir='work/vntext_json', output_dir='work/vntext_json_tr')",
+        "Run run_external_tool_tool('vntextpatch', ['insertlocal', 'work/unpacked', 'work/vntext_json_tr', 'work/reinjected'])"
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "artemis": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack root.pfs / *.pfs into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')"
+      ],
+      "inject_steps": [
+        "Run reinject_scripts(source_dir='work/vntext_json', output_dir='work/vntext_json_tr')",
+        "Run run_external_tool_tool('vntextpatch', ['insertlocal', 'work/unpacked', 'work/vntext_json_tr', 'work/reinjected'])"
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "bgi_ethornell": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack *.arc script pack into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')"
+      ],
+      "inject_steps": [
+        "Run reinject_scripts(source_dir='work/vntext_json', output_dir='work/vntext_json_tr')",
+        "Run run_external_tool_tool('vntextpatch', ['insertlocal', 'work/unpacked', 'work/vntext_json_tr', 'work/reinjected'])"
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "catsystem2": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack scene.int into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')"
+      ],
+      "inject_steps": [
+        "Run reinject_scripts(source_dir='work/vntext_json', output_dir='work/vntext_json_tr')",
+        "Run run_external_tool_tool('vntextpatch', ['insertlocal', 'work/unpacked', 'work/vntext_json_tr', 'work/reinjected'])"
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "siglus": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', '<source_dir>', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild with run_external_tool_tool('vntextpatch', ['insertlocal', '<source_dir>', 'work/vntext_json_tr', 'work/reinjected'])."
+      ],
+      "tools": ["vntextpatch"]
+    },
+    "reallive": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', '<source_dir>', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and re-inject via run_external_tool_tool('vntextpatch', ['insertlocal', '<source_dir>', 'work/vntext_json_tr', 'work/reinjected'])."
+      ],
+      "tools": ["vntextpatch"]
+    },
+    "majiro": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack scenario.arc into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')"
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "softpal": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', '<source_dir>', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["vntextpatch"]
+    },
+    "nscripter": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Decrypt nscript.dat (XOR 0x84) or read 0.txt and run vntextpatch extractlocal -> work/vntext_json/.",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["vntextpatch"]
+    },
+    "yuris": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack ysbin.ypf into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "qlie": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack GameData/data0.pack into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "nexas": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack Script.pac into work/unpacked/ using GARbro (`garbro`).",
+        "Run run_external_tool_tool('vntextpatch', ['extractlocal', 'work/unpacked', 'work/vntext_json', '--format=json'])",
+        "Run extract_scripts(source_dir='work/vntext_json', adapter_id='builtin:json_passthrough')."
+      ],
+      "inject_steps": [
+        "Run reinject_scripts -> work/vntext_json_tr/ and rebuild via vntextpatch insertlocal."
+      ],
+      "tools": ["garbro", "vntextpatch"]
+    },
+    "livemaker": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Install optional external CLI via install_external_tools_tool(tool_ids=['pylivemaker']).",
+        "Run run_external_tool_tool('pylivemaker', ['extractcsv', '<script.lsb>', 'work/unpacked/'])",
+        "Ingest TSV/CSV via builtin:json_passthrough."
+      ],
+      "inject_steps": [
+        "Run run_external_tool_tool('pylivemaker', ['insertcsv', ...]) into work/reinjected/."
+      ],
+      "tools": ["pylivemaker"]
+    },
+    "wolfrpg": {
+      "builtin_adapter": "builtin:json_passthrough",
+      "extract_steps": [
+        "Unpack Data.wolf with run_external_tool_tool('uberwolf', ['<Data.wolf>']) into work/unpacked/.",
+        "Run run_external_tool_tool('wolftl', ['--extract', 'work/unpacked', 'work/wolftl_json']) and ingest with builtin:json_passthrough."
+      ],
+      "inject_steps": [
+        "Re-inject translated tables via run_external_tool_tool('wolftl', ['--patch', ...]) into work/reinjected/."
+      ],
+      "tools": ["uberwolf", "wolftl"]
+    }
+  }
+}

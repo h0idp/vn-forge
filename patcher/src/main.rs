@@ -24,6 +24,11 @@ const LABEL_SECONDARY: Color32 = Color32::from_rgb(154, 154, 170);
 const STATUS_OK: Color32 = Color32::from_rgb(52, 211, 153);
 const STATUS_ERR: Color32 = Color32::from_rgb(248, 113, 133);
 
+const COMPILED_PATCH_TITLE: &str = match option_env!("VN_FORGE_PATCH_TITLE") {
+    Some(v) if !v.is_empty() => v,
+    _ => "vn-forge Patcher",
+};
+
 #[cfg(target_os = "windows")]
 mod win_dwm {
     use std::ffi::c_void;
@@ -248,7 +253,7 @@ impl eframe::App for PatcherApp {
                         .manifest
                         .as_ref()
                         .map(|m| format!("{} — Patch", m.display_title()))
-                        .unwrap_or_else(|| "vn-forge Patcher".to_string());
+                        .unwrap_or_else(|| COMPILED_PATCH_TITLE.to_string());
                     ui.label(RichText::new(heading).size(22.0).strong().color(LABEL_PRIMARY));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui.selectable_label(self.lang == Lang::En, "EN").clicked() {
@@ -444,11 +449,11 @@ fn main() -> eframe::Result<()> {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([620.0, 520.0])
             .with_min_inner_size([540.0, 460.0])
-            .with_title("vn-forge Patcher"),
+            .with_title(COMPILED_PATCH_TITLE),
         ..Default::default()
     };
     eframe::run_native(
-        "vn-forge Patcher",
+        COMPILED_PATCH_TITLE,
         options,
         Box::new(|_cc| Ok(Box::new(PatcherApp::new()))),
     )

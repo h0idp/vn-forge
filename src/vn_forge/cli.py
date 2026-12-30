@@ -10,10 +10,12 @@ from pathlib import Path
 
 from .adapters import check_external_tools, get_adapter, get_engine_recipe, run_roundtrip_test
 from .engine_registry import detect_engine
+from .handoff import build_rust_patcher
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
 from .re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
 from .schemas import ProjectMeta, ScriptDocument
+from .tool_manager import install_common_tools, run_managed_tool
 from .validator import validate_document
 
 
@@ -72,6 +74,23 @@ def main(argv: list[str] | None = None) -> int:
 
     sub.add_parser("check-tools", help="Check availability of optional external extraction tools.")
 
+    p_inst = sub.add_parser("install-tools", help="Download/install common (or selected) external VN tools into tools/bin/.")
+    p_inst.add_argument("--tool", action="append", default=None, help="Specific tool ID from tools/catalog.json (repeatable).")
+    p_inst.add_argument("--force", action="store_true", help="Re-download even if already installed.")
+
+    p_run = sub.add_parser("run-tool", help="Run a managed external tool by catalog ID.")
+    p_run.add_argument("tool_id")
+    p_run.add_argument("tool_args", nargs=argparse.REMAINDER)
+
+    p_bp = sub.add_parser("build-patcher", help="Compile a per-game standalone Rust GUI `.exe` patcher with game name & icon.")
+    p_bp.add_argument("work_dir")
+    p_bp.add_argument("--out", default=None, help="Output release folder (default: <work_dir>/release).")
+    p_bp.add_argument("--title", default=None, help="Game title (default: from work/meta.json).")
+    p_bp.add_argument("--icon", default=None, help="Path to game .ico file (auto-detected from source_dir if omitted).")
+    p_bp.add_argument("--exe-name", default=None, help="Output executable filename (default: <Title>-Patch.exe).")
+    p_bp.add_argument("--version", default="1.0.0.0", help="Patch version (e.g. 1.0.0.0).")
+    p_bp.add_argument("--no-payload", action="store_true", help="Do not copy work/payload/ next to the compiled .exe.")
+
     sub.add_parser("mcp", help="Launch the vn-forge MCP stdio server.")
 
     args = parser.parse_args(argv)
@@ -128,6 +147,29 @@ def main(argv: list[str] | None = None) -> int:
         _print_json(get_engine_recipe(args.engine_id))
     elif args.command == "check-tools":
         _print_json(check_external_tools())
+    elif args.command == "install-tools":
+        res = install_common_tools(tool_ids=args.tool, force=args.force)
+        _print_json(res)
+        return 0 if res["ok"] else 1
+    elif args.command == "run-tool":
+        targs = list(args.tool_args)
+        if targs and targs[0] == "--":
+            targs = targs[1:]
+        res = run_managed_tool(args.tool_id, targs)
+        _print_json(res)
+        return 0 if res["ok"] else 1
+    elif args.command == "build-patcher":
+        res = build_rust_patcher(
+            work_dir=args.work_dir,
+            output_dir=args.out,
+            title=args.title,
+            icon_path=args.icon,
+            exe_name=args.exe_name,
+            version=args.version,
+            copy_payload=not args.no_payload,
+        )
+        _print_json(res)
+        return 0 if res["ok"] else 1
     elif args.command == "mcp":
         from .mcp_server import main as run_mcp
 

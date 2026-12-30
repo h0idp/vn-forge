@@ -4,7 +4,7 @@
 
 [Read in English → `README.md`](README.md)
 
-`vn-forge` separa la **ingeniería inversa y el empaquetado de scripts**, la **localización lingüística** y el **parcheado final con interfaz gráfica** mediante un contrato limpio de archivos (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). Combina un **servidor MCP** compatible con cualquier agente (`MCPServer`, MCP SDK v2 — **28 herramientas**), **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`) y un **parcheador GUI independiente en Rust** (`patcher/`).
+`vn-forge` separa la **ingeniería inversa y el empaquetado de scripts**, la **localización lingüística** y el **parcheado final con interfaz gráfica** mediante un contrato limpio de archivos (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). Combina un **servidor MCP** compatible con cualquier agente (`MCPServer`, MCP SDK v2 — **32 herramientas**), **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), un **gestor automático de herramientas externas** (`tools/catalog.json`) y un **parcheador GUI en Rust compilado por juego** (`patcher/`).
 
 > **Política neutral para obras de ficción:** `vn-forge` está pensado para traducir **obras de ficción** de manera fiel (drama, misterio, terror, thriller psicológico, romance o novelas visuales 18+/eroge) sin autocensura, moralina ni suavizado artificial de los diálogos.
 
@@ -16,13 +16,13 @@ Las herramientas MTL de un solo pase suelen confundir género, alternar `tú`/`u
 
 1. **Originales en solo lectura (`SHA-256`):** Genera `source_manifest.json` antes de tocar nada y vuelve a verificar que los originales siguen intactos al final.
 2. **Prueba obligatoria de *round-trip*:** Extrae el texto sin modificar, lo reinyecta igual y comprueba que no hay pérdidas ni corrupción antes de traducir una sola línea.
-3. **Registro de motores + herramientas de ingeniería inversa + crecimiento en vivo:** Incluye huellas para **19 motores**, adaptadores nativos en Python para **Ren'Py**, **RPG Maker MV/MZ** y **JSON/TSV**, recetas CLI para motores japoneses clásicos y herramientas de inspección binaria/PE/codificación (`inspect_binary_headers_tool`, `inspect_pe_imports_tool`, `scan_text_encodings_tool`). Cuando aparece un motor nuevo, el agente genera el adaptador en `engines/quarantine/`, documenta su playbook en `engines/playbooks/`, pasa el *round-trip*, lo promueve y puede crear una rama y commit limpios (`prepare_engine_contribution_tool`) para hacer crecer el proyecto vía PR.
+3. **Registro de motores + herramientas externas gestionadas + crecimiento en vivo:** Incluye huellas para **19 motores**, adaptadores nativos en Python para **Ren'Py**, **RPG Maker MV/MZ** y **JSON/TSV**, e instalación en un paso (`vn-forge install-tools` / `install_external_tools_tool`) de las herramientas open-source más comunes (**VNTextPatch**, **GARbro-Mod**, **rpatool**, **unrpyc**, **UberWolfCli**, **WolfTL** y `pylivemaker` opcional) en `tools/bin/` (ignorado por Git). Si aparece un motor desconocido, `vn-reverse-engineer` primero investiga si ya existe una herramienta abierta (registrándola en `tools/catalog.json`) o construye un adaptador propio en `engines/quarantine/` + `engines/playbooks/`, valida *round-trip*, lo promueve y prepara una rama/commit limpio (`prepare_engine_contribution_tool`).
 4. **VNDB + Memoria de Traducción (TM):** Importa nombres, géneros y roles desde la API pública de VNDB (`kana`) y reutiliza líneas repetidas o muy parecidas mediante `tm.json`.
 5. **Pausa única de confirmación:** Tras analizar una muestra y armar el borrador de glosario, el traductor se detiene **una sola vez** para confirmar variante del idioma, honoríficos, tabla de personajes y modo de ejecución (**Agente**, **API** o **Híbrido**).
 6. **Lotes por escena + glosario dinámico + prefijo cacheable:** Agrupa por escena con ventana deslizante de contexto, inyecta únicamente los términos y personajes presentes en el lote y genera `shared_prefix.md` determinista para aprovechar *prompt caching*.
 7. **Soporte multilingüe real (15 idiomas incluidos + plantilla para cualquier otro):** Incluye guías de origen y destino (CC0-1.0) para **15 idiomas** (`ar`, `de`, `en`, `es`, `fr`, `hi`, `it`, `ja`, `ko`, `pl`, `pt`, `ru`, `tr`, `zh-hans`, `zh-hant`) —con reglas de RTL (`ar`), *shaping* índico (`hi`), CJK, cirílico, polaco, turco, español (`es-ES`/`es-419`), portugués (`pt-BR`/`pt-PT`), etc.— más `_template.md` para levantar guías de cualquier idioma adicional. Resuelto con `get_locale_guides` y `vn-forge locales <src> <tgt>`.
 8. **Puertas automáticas de QA + auditoría estática de fuentes:** Bloquea el empaquetado si hay etiquetas rotas, líneas fuera de límite, saltos prohibidos, residuos del alfabeto de origen (CJK, Hangul, cirílico, árabe, devanagari, griego, hebreo, tailandés) o errores de codificación. Incluye `audit_font_coverage_tool` (`scripts/audit_font_coverage.py`, MIT) para auditar el `cmap` de fuentes `.ttf`/`.otf`/`.ttc` antes de probar el juego.
-9. **Parcheador GUI independiente en Rust (`patcher/`):** Genera `work/payload/` (`patch_manifest.json` + diffs XOR reversibles) que se instala con un `.exe` únicamente gráfico (`eframe` + `rfd` + `sha2`, sin consola), verificando SHA-256 antes y después sin tocar los originales.
+9. **Parcheador GUI en Rust compilado por juego (`patcher/`):** Al terminar la traducción, genera `work/payload/` (`patch_manifest.json` + diffs XOR reversibles) y compila un `<Juego>-Patch.exe` dedicado (`build_rust_patcher_tool` / `vn-forge build-patcher`) incrustando el nombre del juego, metadatos de Windows y su icono `.ico`. Es únicamente gráfico (`eframe` + `rfd` + `sha2`, sin consola) y verifica SHA-256 antes y después sin tocar los originales.
 
 ---
 
@@ -48,6 +48,8 @@ uv run pytest
 
 # Comandos rápidos de CLI
 uv run vn-forge detect "ruta/al/juego"
+uv run vn-forge install-tools
+uv run vn-forge check-tools
 uv run vn-forge locales ja es-419
 uv run vn-forge roundtrip "examples/sample_renpy" --adapter builtin:renpy
 uv run vn-forge audit-fonts "work" --font "ruta/a/fuente.ttf"

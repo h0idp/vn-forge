@@ -1,6 +1,6 @@
 # AGENTS.md — Repository Instructions
 
-This repository (`vn-forge`) provides an engine-agnostic, multi-language visual novel localization pipeline, MCP server (`src/vn_forge/mcp_server.py`, MCP SDK v2 `MCPServer` — 28 tools), three Agent Skills (`skills/vn-extractor`, `skills/vn-translator`, `skills/vn-reverse-engineer`), and a standalone Rust GUI patcher (`patcher/`).
+This repository (`vn-forge`) provides an engine-agnostic, multi-language visual novel localization pipeline, MCP server (`src/vn_forge/mcp_server.py`, MCP SDK v2 `MCPServer` — 32 tools), three Agent Skills (`skills/vn-extractor`, `skills/vn-translator`, `skills/vn-reverse-engineer`), a managed external tool catalog (`tools/catalog.json`), and a per-game standalone Rust GUI patcher (`patcher/`).
 
 ## Key Rules for Agents Working in This Repo
 

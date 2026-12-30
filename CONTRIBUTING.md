@@ -4,8 +4,9 @@
 
 ## Live Engine-Growth Workflow
 
-1. **Investigate (Read-Only):**
+1. **Investigate & Research Existing Tools (Read-Only):**
    - Run `inspect_binary_headers_tool`, `inspect_pe_imports_tool`, and `scan_text_encodings_tool` against the original game folder (never modifying originals).
+   - First check if an open-source community CLI tool already handles the engine: if so, register it in `tools/catalog.json` via `register_external_tool_tool` and download it into gitignored `tools/bin/` via `install_external_tools_tool`.
 2. **Scaffold Adapter + Playbook:**
    - Call `scaffold_engine_adapter_tool(engine_id, engine_name, extensions, encoding, files, notes)`.
    - This creates:
@@ -19,7 +20,7 @@
    - Call `promote_adapter(engine_id, roundtrip_verified=true)` to register the fingerprint in `engines/registry.json`.
 5. **Create a Clean Contribution Branch & Commit:**
    - Call `prepare_engine_contribution_tool(engine_id, create_commit=true)`.
-   - This tool **strictly allowlists** only engine metadata, playbooks, adapter code, and synthetic tests—it automatically blocks `work/`, `.env`, keys, executables, and game archives (`.xp3`, `.rpa`, `.arc`, `.cmp`, etc.).
+   - This tool **strictly allowlists** only engine metadata, `tools/catalog.json`, playbooks, adapter code, and synthetic tests—it automatically blocks `work/`, `tools/bin/`, `.env`, keys, executables, and game archives (`.xp3`, `.rpa`, `.arc`, `.cmp`, etc.).
    - Push the branch and open a Pull Request (`git push -u origin feat/engine-<engine_id>` + `gh pr create`).
 
 ## License & Legal Rules

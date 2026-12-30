@@ -9,8 +9,11 @@ from __future__ import annotations
 import os
 import shutil
 import subprocess
+import sys
 from pathlib import Path
 from typing import Any
+
+from ..tool_manager import resolve_tool_executable
 
 
 class ExternalToolWrapper:
@@ -18,9 +21,14 @@ class ExternalToolWrapper:
 
     def __init__(self, tool_name: str, executable: str | Path | None = None) -> None:
         self.tool_name = tool_name
-        env_key = f"{tool_name.upper().replace('-', '_')}_EXE"
-        resolved = executable or os.environ.get(env_key) or shutil.which(tool_name)
-        self.executable = str(resolved) if resolved else None
+        self.is_python_script = False
+        if executable:
+            self.executable = str(executable)
+            self.is_python_script = self.executable.lower().endswith(".py")
+        else:
+            resolved, is_py = resolve_tool_executable(tool_name)
+            self.executable = resolved
+            self.is_python_script = is_py
 
     def is_available(self) -> bool:
         return bool(self.executable and Path(self.executable).exists())
@@ -41,8 +49,13 @@ class ExternalToolWrapper:
                 ),
             }
 
+        cmd = (
+            [sys.executable, self.executable, *args]  # type: ignore[list-item]
+            if self.is_python_script
+            else [self.executable, *args]  # type: ignore[list-item]
+        )
         proc = subprocess.run(
-            [self.executable, *args],  # type: ignore[list-item]
+            cmd,
             cwd=str(cwd) if cwd else None,
             capture_output=True,
             text=True,

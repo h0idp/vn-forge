@@ -1,0 +1,103 @@
+{
+  "schema_version": "1.0.0",
+  "tools": {
+    "vntextpatch": {
+      "name": "VNTextPatch (VNTranslationTools)",
+      "repo": "arcusmaximus/VNTranslationTools",
+      "license": "MIT",
+      "env": "VNTEXTPATCH_EXE",
+      "binary": "VNTextPatch.exe",
+      "binary_candidates": ["VNTextPatch.exe"],
+      "install_type": "github_release_zip",
+      "asset_pattern": "VNTranslationTools.*\\.zip$",
+      "python_script": false,
+      "install_by_default": true,
+      "engines": ["kirikiri", "artemis", "bgi_ethornell", "catsystem2", "siglus", "reallive", "majiro", "softpal", "nscripter", "yuris", "qlie", "nexas", "tyranobuilder"],
+      "purpose": "Extract/re-inject scripts across KiriKiri, Artemis, BGI, CatSystem2, Siglus, RealLive, Majiro, Softpal, NScripter, YU-RIS, QLIE, NeXAS."
+    },
+    "garbro": {
+      "name": "GARbro-Mod (Console & GUI)",
+      "repo": "crskycode/GARbro",
+      "license": "MIT",
+      "env": "GARBRO_EXE",
+      "binary": "GARbro.Console.exe",
+      "binary_candidates": ["GARbro.Console.exe", "GARbro.GUI.exe", "GARbro.exe"],
+      "install_type": "github_release_zip",
+      "asset_pattern": "GARbro.*\\.zip$",
+      "python_script": false,
+      "install_by_default": true,
+      "engines": ["kirikiri", "artemis", "bgi_ethornell", "catsystem2", "majiro", "softpal", "yuris", "qlie", "nexas"],
+      "purpose": "Unpack Japanese VN archives (.xp3, .pfs, .arc, .int, .ypf, .pack, .pac)."
+    },
+    "rpatool": {
+      "name": "rpatool",
+      "repo": "Shizmob/rpatool",
+      "license": "WTFPL",
+      "env": "RPATOOL_EXE",
+      "binary": "rpatool.py",
+      "binary_candidates": ["rpatool.py", "rpatool"],
+      "install_type": "github_raw_script",
+      "raw_url": "https://raw.githubusercontent.com/Shizmob/rpatool/master/rpatool",
+      "python_script": true,
+      "install_by_default": true,
+      "engines": ["renpy"],
+      "purpose": "Unpack/repack Ren'Py .rpa archives."
+    },
+    "unrpyc": {
+      "name": "unrpyc",
+      "repo": "CensoredUsername/unrpyc",
+      "license": "MIT (upstream repo)",
+      "env": "UNRPYC_EXE",
+      "binary": "unrpyc.py",
+      "binary_candidates": ["unrpyc.py"],
+      "install_type": "github_repo_zip",
+      "zip_url": "https://github.com/CensoredUsername/unrpyc/archive/refs/heads/master.zip",
+      "python_script": true,
+      "install_by_default": true,
+      "engines": ["renpy"],
+      "purpose": "Decompile Ren'Py .rpyc files into .rpy for builtin:renpy."
+    },
+    "uberwolf": {
+      "name": "UberWolfCli",
+      "repo": "Sinflower/UberWolf",
+      "license": "MIT",
+      "env": "UBERWOLF_EXE",
+      "binary": "UberWolfCli.exe",
+      "binary_candidates": ["UberWolfCli.exe"],
+      "install_type": "github_release_file",
+      "asset_pattern": "^UberWolfCli\\.exe$",
+      "python_script": false,
+      "install_by_default": true,
+      "engines": ["wolfrpg"],
+      "purpose": "Unpack WOLF RPG Editor .wolf archives."
+    },
+    "wolftl": {
+      "name": "WolfTL",
+      "repo": "Sinflower/WolfTL",
+      "license": "MIT",
+      "env": "WOLFTL_EXE",
+      "binary": "WolfTL.exe",
+      "binary_candidates": ["WolfTL.exe"],
+      "install_type": "github_release_file",
+      "asset_pattern": "^WolfTL\\.exe$",
+      "python_script": false,
+      "install_by_default": true,
+      "engines": ["wolfrpg"],
+      "purpose": "Extract/re-inject WOLF RPG Editor strings."
+    },
+    "pylivemaker": {
+      "name": "pylivemaker (lmlsb CLI)",
+      "repo": "pmrowla/pylivemaker",
+      "license": "GPL-3.0 (isolated external CLI only)",
+      "env": "PYLIVEMAKER_EXE",
+      "binary": "lmlsb",
+      "binary_candidates": ["lmlsb.exe", "lmlsb"],
+      "install_type": "uv_tool",
+      "package": "pylivemaker",
+      "python_script": false,
+      "install_by_default": false,
+      "engines": ["livemaker"],
+      "purpose": "Extract/re-inject LiveMaker .lsb scripts (installed on-demand via isolated `uv tool install`)."
+    }
+  }
+}

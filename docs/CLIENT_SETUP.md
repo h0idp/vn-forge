@@ -1,7 +1,7 @@
 # Connecting `vn-forge` to Any AI Agent or MCP Client
 
 `vn-forge` is **client-agnostic**. It communicates through two open standards:
-1. **Model Context Protocol (MCP over `stdio`)** — `vn-forge-mcp` exposes all 28 deterministic localization, reverse-engineering, font-audit, and contribution tools to **any** MCP-compatible host.
+1. **Model Context Protocol (MCP over `stdio`)** — `vn-forge-mcp` exposes all 32 deterministic localization, reverse-engineering, managed-tool, font-audit, per-game patcher build, and contribution tools to **any** MCP-compatible host.
 2. **Agent Skills (`SKILL.md` + `AGENTS.md`)** — plain Markdown playbooks under `skills/` that work with any agent supporting Skills or custom system instructions.
 
 > `vn-forge` does **not** automatically edit your local client configs. Install the Python environment once (`uv sync --extra dev` inside `D:\Proyectos\vn-forge`), then connect whichever agent(s) you prefer.
@@ -69,9 +69,9 @@ Common skill folders by client (or pass the `SKILL.md` path directly in any othe
 
 ---
 
-## 3. Optional External Extraction Tools
+## 3. Managed External Extraction Tools (Automatic One-Command Install)
 
-Set these environment variables (or add the executables to `PATH`) to enable external engine recipes (`check_external_tools_tool` / `get_engine_recipe_tool`):
+You do **not** need to hunt down common extraction tools manually. Run `uv run vn-forge install-tools` (or let any agent call `install_external_tools_tool`) to download official upstream releases into gitignored `tools/bin/` (**VNTextPatch**, **GARbro-Mod**, **rpatool**, **unrpyc**, **UberWolfCli**, **WolfTL**). You may still override any path via environment variables:
 - `VNTEXTPATCH_EXE` (`VNTextPatch.exe`)
 - `GARBRO_EXE` (`GARbro.Console.exe`)
 - `RPATOOL_EXE` (`rpatool`)

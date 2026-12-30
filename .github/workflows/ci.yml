@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: ["main", "feat/**"]
+  pull_request:
+    branches: ["main"]
+
+jobs:
+  python-tests:
+    name: Python Pipeline & MCP (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.12
+        run: uv python install 3.12
+
+      - name: Install dependencies
+        run: uv sync --extra dev
+
+      - name: Run pytest suite
+        run: uv run pytest -v
+
+      - name: Verify MCP server tool registration
+        run: |
+          uv run python -c "import asyncio; from vn_forge import mcp_server; tools = asyncio.run(mcp_server.mcp.list_tools()); print('MCP tools:', len(tools)); assert len(tools) >= 32"
+
+  rust-patcher:
+    name: Rust GUI Patcher (Windows)
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: patcher
+
+      - name: Run cargo test
+        working-directory: patcher
+        run: cargo test --verbose
+
+      - name: Check release compilation
+        working-directory: patcher
+        run: cargo check --release

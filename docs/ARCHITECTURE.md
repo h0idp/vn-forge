@@ -18,10 +18,10 @@
         │
         ▼  (Automated QA gates: validate_translations + export_flagged_lines)
   vn-extractor Skill (Phase 4)
-  (verify_source_manifest -> audit_font_coverage_tool -> reinject_scripts -> runtime QA checklist -> build_patch_handoff)
+  (verify_source_manifest -> audit_font_coverage_tool -> reinject_scripts -> build_patch_handoff -> build_rust_patcher_tool)
         │
-        ▼  (work/payload/patch_manifest.json + files/*.xordiff)
-  [Standalone Rust GUI Patcher (patcher/vn-forge-patcher.exe)]
+        ▼  (work/release/<GameTitle>-Patch.exe + payload/)
+  [Per-Game Standalone Rust GUI Patcher (with game title & .ico)]
 ```
 
 ## Core Design Principles

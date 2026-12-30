@@ -15,6 +15,9 @@ build/
 patcher/target/
 patcher/payload/
 
+# Auto-downloaded third-party extraction tools (managed by `vn-forge install-tools`)
+tools/bin/
+
 # Local workspaces & game files (never commit copyrighted game assets)
 work/
 workspace/

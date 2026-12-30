@@ -17,7 +17,12 @@ from vn_forge.api_worker import translate_all_batches_via_api
 from vn_forge.batcher import merge_batch_results, plan_batches
 from vn_forge.contribution import prepare_engine_contribution, scaffold_engine_adapter
 from vn_forge.engine_registry import promote_quarantined_adapter
-from vn_forge.handoff import build_patch_manifest
+from vn_forge.handoff import (
+    build_patch_manifest,
+    find_game_icon,
+    normalize_win_version,
+    sanitize_exe_stem,
+)
 from vn_forge.re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
 from vn_forge.schemas import Glossary, ProjectMeta, ScriptDocument, ScriptEntry
 
@@ -250,3 +255,18 @@ def test_scaffold_promote_and_clean_git_contribution(tmp_path: Path) -> None:
     assert res["branch"] == "feat/engine-my_custom_vn"
     assert "engines/playbooks/my_custom_vn.md" in res["committed_files"]
     assert all(not f.startswith("work/") for f in res["committed_files"])
+
+
+def test_patcher_helpers_title_version_and_icon_detection(tmp_path: Path) -> None:
+    assert sanitize_exe_stem("Subarashiki Hibi: ~Furenzoku Sonzai~") == "Subarashiki-Hibi-~Furenzoku-Sonzai~"
+    assert sanitize_exe_stem("   ") == "vn-forge"
+    assert normalize_win_version("2.1") == "2.1.0.0"
+    assert normalize_win_version("1.2.3.4.5") == "1.2.3.4"
+
+    game_dir = tmp_path / "vn_game"
+    (game_dir / "nested").mkdir(parents=True)
+    (game_dir / "nested" / "sub.ico").write_bytes(b"\x00\x00\x01\x00")
+    assert find_game_icon(game_dir).name == "sub.ico"
+
+    (game_dir / "icon.ico").write_bytes(b"\x00\x00\x01\x00")
+    assert find_game_icon(game_dir).name == "icon.ico"

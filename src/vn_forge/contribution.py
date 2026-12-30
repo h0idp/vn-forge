@@ -15,6 +15,7 @@ DEFAULT_PLAYBOOKS_DIR = REPO_ROOT / "engines" / "playbooks"
 
 FORBIDDEN_STAGE_PATTERNS = (
     "work/",
+    "tools/bin/",
     ".env",
     ".rpa",
     ".xp3",
@@ -237,6 +238,8 @@ def prepare_engine_contribution(
 
     candidate_paths = [
         "engines/registry.json",
+        "engines/recipes.json",
+        "tools/catalog.json",
         f"engines/playbooks/{engine_id}.md",
         f"src/vn_forge/adapters/{engine_id}.py",
         f"engines/quarantine/{engine_id}/adapter.py",

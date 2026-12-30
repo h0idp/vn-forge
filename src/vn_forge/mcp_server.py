@@ -26,13 +26,14 @@ from .engine_registry import (
     register_quarantined_adapter,
 )
 from .glossary import load_glossary, save_glossary
-from .handoff import build_patch_manifest
+from .handoff import build_patch_manifest, build_rust_patcher
 from .locales import resolve_locale_guides
 from .manifest import build_manifest, verify_manifest
 from .re_tools import inspect_binary_headers, inspect_pe_imports, scan_text_encodings
 from .schemas import Glossary, ProjectMeta, ScriptDocument
 from .state import load_state, update_stage
 from .tm import TranslationMemory, prefill_duplicates
+from .tool_manager import install_common_tools, register_external_tool, run_managed_tool
 from .validator import validate_document
 from .vndb import seed_glossary_from_vndb
 
@@ -383,6 +384,28 @@ def build_patch_handoff(
 
 
 @mcp.tool()
+def build_rust_patcher_tool(
+    work_dir: str,
+    output_dir: str | None = None,
+    title: str | None = None,
+    icon_path: str | None = None,
+    exe_name: str | None = None,
+    version: str = "1.0.0.0",
+    copy_payload: bool = True,
+) -> dict[str, Any]:
+    """Compile a per-game standalone Rust GUI `.exe` patcher embedding the game's title, version, and `.ico` icon."""
+    return build_rust_patcher(
+        work_dir=work_dir,
+        output_dir=output_dir,
+        title=title,
+        icon_path=icon_path,
+        exe_name=exe_name,
+        version=version,
+        copy_payload=copy_payload,
+    )
+
+
+@mcp.tool()
 def quarantine_adapter(
     engine_id: str,
     adapter_script_path: str,
@@ -503,6 +526,62 @@ def get_engine_recipe_tool(engine_id: str) -> dict[str, Any]:
 def check_external_tools_tool() -> dict[str, Any]:
     """Check which optional external extraction tools (VNTextPatch, GARbro, rpatool, unrpyc, etc.) are installed."""
     return check_external_tools()
+
+
+@mcp.tool()
+def install_external_tools_tool(
+    tool_ids: list[str] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Download/install common (or specified) open-source VN extraction tools into local gitignored `tools/bin/`."""
+    return install_common_tools(tool_ids=tool_ids, force=force)
+
+
+@mcp.tool()
+def run_external_tool_tool(
+    tool_id: str,
+    args: list[str],
+    cwd: str | None = None,
+    timeout_s: int = 300,
+) -> dict[str, Any]:
+    """Execute a managed external extraction tool safely (auto-resolving `tools/bin/` and Python scripts)."""
+    return run_managed_tool(tool_id=tool_id, args=args, cwd=cwd, timeout_s=timeout_s)
+
+
+@mcp.tool()
+def register_external_tool_tool(
+    tool_id: str,
+    name: str,
+    repo: str,
+    license_id: str,
+    binary: str,
+    install_type: str,
+    purpose: str,
+    engines: list[str],
+    asset_pattern: str = "",
+    raw_url: str = "",
+    zip_url: str = "",
+    package: str = "",
+    python_script: bool = False,
+    install_by_default: bool = False,
+) -> dict[str, Any]:
+    """Register a newly discovered open-source community tool in `tools/catalog.json` so future runs install it on demand."""
+    return register_external_tool(
+        tool_id=tool_id,
+        name=name,
+        repo=repo,
+        license_id=license_id,
+        binary=binary,
+        install_type=install_type,
+        purpose=purpose,
+        engines=engines,
+        asset_pattern=asset_pattern,
+        raw_url=raw_url,
+        zip_url=zip_url,
+        package=package,
+        python_script=python_script,
+        install_by_default=install_by_default,
+    )
 
 
 @mcp.tool()
