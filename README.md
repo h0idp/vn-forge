@@ -4,7 +4,7 @@
 
 [Leer en español → `README.es.md`](README.es.md)
 
-`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **35 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), a **zero-Locale-Emulator Rust proxy DLL shim** (`shim/`), and a **per-game standalone Rust GUI patcher** (`patcher/`).
+`vn-forge` separates **reverse engineering / script packaging**, **linguistic localization**, and **end-user GUI patching** through a clean file contract (`scripts.json` + `meta.json` + `glossary.json` + `run-state.json` + `patch_manifest.json`). It combines deterministic Python tooling exposed via a client-agnostic **MCP server** (`MCPServer`, MCP SDK v2 — **36 tools**), structured **Agent Skills** (`vn-extractor`, `vn-translator`, `vn-reverse-engineer`), a **managed external tool installer** (`tools/catalog.json`), a **zero-Locale-Emulator Rust proxy DLL shim** (`shim/`), and a **self-contained single-`.exe` Rust GUI patcher** (`patcher/`).
 
 > **Fiction-Neutral Policy:** `vn-forge` is designed for translating **works of fiction** faithfully (drama, mystery, horror, thriller, romance, psychological fiction, and 18+/eroge visual novels) without self-censorship, moralizing, or sanitizing dialogue.
 
@@ -44,14 +44,16 @@ vn-forge/
 │   ├── contribution.py          # Adapter/playbook scaffolding & allowlisted Git contribution helper
 │   ├── engine_registry.py       # Engine fingerprinting, quarantine & promotion gates
 │   ├── glossary.py              # Glossary load/save & dynamic per-batch filtering
-│   ├── handoff.py               # `patch_manifest.json` + XOR-diff `payload/` builder
+│   ├── handoff.py               # `patch_manifest.json`, embedded-payload bundler & Rust patcher builder
+│   ├── icon_extract.py          # Pure-Python PE `.exe` icon extractor (`RT_GROUP_ICON` -> `.ico`)
 │   ├── locale_shim.py           # Zero-Locale-Emulator `version.dll` proxy builder & INI presets
 │   ├── locales.py               # BCP-47 locale resolver, RTL detection & script-residue regexes
 │   ├── manifest.py              # Read-only SHA-256 source integrity manifest
-│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (35 tools)
+│   ├── mcp_server.py            # MCPServer (MCP SDK v2) stdio server (36 tools)
 │   ├── project.py               # Single-folder workspace bootstrapper (`vn-forge init`)
 │   ├── re_tools.py              # Magic bytes/entropy/XOR, PE32/64 imports & encoding scanners
 │   ├── schemas.py               # Pydantic data contracts
+│   ├── smoke_test.py            # Native Windows launch smoke test (crashes, dialogs & engine logs)
 │   ├── state.py                 # Persistent `run-state.json` tracker
 │   ├── tm.py                    # Local Translation Memory (exact + fuzzy match + prefill)
 │   ├── tool_manager.py          # On-demand external tool downloader, catalog & safe runner

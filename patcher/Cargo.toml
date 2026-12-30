@@ -1,8 +1,8 @@
 [package]
 name = "vn_forge_patcher"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "vn-forge Standalone GUI Visual Novel Patcher Template (Windows)"
+description = "vn-forge Self-Contained Standalone GUI Visual Novel Patcher (Windows)"
 
 [[bin]]
 name = "vn-forge-patcher"

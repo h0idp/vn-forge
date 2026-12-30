@@ -6,6 +6,14 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::Sender;
 
+pub mod embedded {
+    include!(concat!(env!("OUT_DIR"), "/embedded_payload.rs"));
+}
+
+pub mod embedded_icon {
+    include!(concat!(env!("OUT_DIR"), "/embedded_icon.rs"));
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct ModifiedFileEntry {
     pub path: String,
@@ -14,6 +22,8 @@ pub struct ModifiedFileEntry {
     pub patched_sha256: String,
     pub strategy: String,
     pub payload_file: String,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -21,6 +31,8 @@ pub struct AddedFileEntry {
     pub path: String,
     pub sha256: String,
     pub payload_file: String,
+    #[serde(default)]
+    pub lang: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -32,6 +44,12 @@ pub struct PatchManifest {
     pub title: Option<String>,
     pub target_lang: String,
     #[serde(default)]
+    pub languages: Vec<String>,
+    #[serde(default)]
+    pub game_exe: Option<String>,
+    #[serde(default)]
+    pub includes_locale_shim: bool,
+    #[serde(default)]
     pub source_integrity: BTreeMap<String, String>,
     #[serde(default)]
     pub modified_files: Vec<ModifiedFileEntry>,
@@ -42,6 +60,58 @@ pub struct PatchManifest {
 impl PatchManifest {
     pub fn display_title(&self) -> &str {
         self.title.as_deref().unwrap_or(&self.project_id)
+    }
+
+    pub fn available_languages(&self) -> Vec<String> {
+        if !self.languages.is_empty() {
+            return self.languages.clone();
+        }
+        vec![self.target_lang.clone()]
+    }
+
+    pub fn is_multilingual(&self) -> bool {
+        self.available_languages().len() > 1
+    }
+
+    pub fn monogram(&self) -> String {
+        let words: Vec<&str> = self
+            .display_title()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|w| !w.is_empty())
+            .collect();
+        match words.as_slice() {
+            [] => "VN".to_string(),
+            [single] => single.chars().take(2).collect::<String>().to_uppercase(),
+            [first, second, ..] => {
+                let a = first.chars().next().unwrap_or('V');
+                let b = second.chars().next().unwrap_or('N');
+                format!("{a}{b}").to_uppercase()
+            }
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum PayloadSource {
+    Embedded,
+    Directory(PathBuf),
+}
+
+impl PayloadSource {
+    pub fn is_embedded(&self) -> bool {
+        matches!(self, PayloadSource::Embedded)
+    }
+
+    pub fn read_bytes(&self, rel: &str) -> Result<Vec<u8>, String> {
+        match self {
+            PayloadSource::Embedded => embedded::get_embedded_file(rel)
+                .map(|slice| slice.to_vec())
+                .ok_or_else(|| format!("Missing embedded payload entry: {rel}")),
+            PayloadSource::Directory(dir) => {
+                let path = dir.join(rel);
+                fs::read(&path).map_err(|e| format!("Cannot read payload file {}: {e}", path.display()))
+            }
+        }
     }
 }
 
@@ -68,7 +138,13 @@ pub fn sha256_file(path: &Path) -> Result<String, String> {
     Ok(format!("{:x}", hasher.finalize()))
 }
 
-pub fn load_manifest(payload_dir: &Path) -> Result<PatchManifest, String> {
+pub fn load_embedded_manifest() -> Option<Result<PatchManifest, String>> {
+    embedded::EMBEDDED_MANIFEST.map(|raw| {
+        serde_json::from_slice(raw).map_err(|e| format!("Invalid embedded patch_manifest.json: {e}"))
+    })
+}
+
+pub fn load_manifest_from_dir(payload_dir: &Path) -> Result<PatchManifest, String> {
     let manifest_path = payload_dir.join("patch_manifest.json");
     let raw = fs::read_to_string(&manifest_path)
         .map_err(|e| format!("Cannot read {}: {e}", manifest_path.display()))?;
@@ -91,14 +167,38 @@ pub fn locate_default_payload_dir() -> Option<PathBuf> {
     None
 }
 
+pub fn resolve_initial_payload() -> (Option<PayloadSource>, Option<PatchManifest>, Option<String>) {
+    if let Some(res) = load_embedded_manifest() {
+        return match res {
+            Ok(m) => (Some(PayloadSource::Embedded), Some(m), None),
+            Err(e) => (None, None, Some(e)),
+        };
+    }
+    if let Some(dir) = locate_default_payload_dir() {
+        return match load_manifest_from_dir(&dir) {
+            Ok(m) => (Some(PayloadSource::Directory(dir)), Some(m), None),
+            Err(e) => (None, None, Some(e)),
+        };
+    }
+    (None, None, None)
+}
+
 pub fn quick_check_source(source_dir: &Path, manifest: &PatchManifest) -> bool {
     if !source_dir.is_dir() {
         return false;
     }
-    manifest
-        .source_integrity
-        .keys()
-        .all(|rel| source_dir.join(rel).is_file())
+    if !manifest.source_integrity.is_empty() {
+        return manifest
+            .source_integrity
+            .keys()
+            .all(|rel| source_dir.join(rel).is_file());
+    }
+    if let Some(exe) = &manifest.game_exe {
+        return source_dir.join(exe).is_file();
+    }
+    fs::read_dir(source_dir)
+        .map(|mut it| it.next().is_some())
+        .unwrap_or(false)
 }
 
 pub fn apply_xor_diff(orig_bytes: &[u8], diff_bytes: &[u8]) -> Vec<u8> {
@@ -144,11 +244,20 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<usize, String> {
     Ok(count)
 }
 
+fn entry_matches_lang(entry_lang: &Option<String>, selected_lang: Option<&str>) -> bool {
+    match (entry_lang.as_deref(), selected_lang) {
+        (None, _) => true,
+        (Some(_), None) => true,
+        (Some(l), Some(sel)) => l.eq_ignore_ascii_case(sel),
+    }
+}
+
 pub fn run_install(
     source_dir: &Path,
     dest_dir: &Path,
-    payload_dir: &Path,
+    payload: &PayloadSource,
     manifest: &PatchManifest,
+    selected_lang: Option<&str>,
     tx: Option<Sender<ProgressEvent>>,
 ) -> Result<(), String> {
     let src_canon = fs::canonicalize(source_dir)
@@ -176,36 +285,42 @@ pub fn run_install(
         }
     }
 
-    emit_step(&tx, 0.35, "Copying original game files to destination...");
+    emit_step(&tx, 0.32, "Copying original game files to destination...");
     let copied = copy_dir_recursive(&src_canon, &dst_canon)?;
     emit_step(&tx, 0.55, format!("Copied {copied} original file(s)."));
 
-    let total_ops = (manifest.modified_files.len() + manifest.added_files.len()).max(1);
+    let mod_items: Vec<&ModifiedFileEntry> = manifest
+        .modified_files
+        .iter()
+        .filter(|e| entry_matches_lang(&e.lang, selected_lang))
+        .collect();
+    let add_items: Vec<&AddedFileEntry> = manifest
+        .added_files
+        .iter()
+        .filter(|e| entry_matches_lang(&e.lang, selected_lang))
+        .collect();
+
+    let total_ops = (mod_items.len() + add_items.len()).max(1);
     let mut done_ops = 0usize;
 
-    for item in &manifest.modified_files {
+    for item in mod_items {
         let dst_file = dst_canon.join(&item.path);
         if let Some(parent) = dst_file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let payload_file = payload_dir.join(&item.payload_file);
-        if !payload_file.is_file() {
-            return Err(format!("Missing payload file: {}", item.payload_file));
-        }
+        let payload_bytes = payload.read_bytes(&item.payload_file)?;
 
         match item.strategy.as_str() {
             "xor_diff" => {
                 let orig_bytes = fs::read(src_canon.join(&item.path))
                     .map_err(|e| format!("Cannot read original {}: {e}", item.path))?;
-                let diff_bytes = fs::read(&payload_file)
-                    .map_err(|e| format!("Cannot read diff {}: {e}", item.payload_file))?;
-                let patched = apply_xor_diff(&orig_bytes, &diff_bytes);
+                let patched = apply_xor_diff(&orig_bytes, &payload_bytes);
                 fs::write(&dst_file, patched)
                     .map_err(|e| format!("Cannot write patched {}: {e}", item.path))?;
             }
             "replace" => {
-                fs::copy(&payload_file, &dst_file)
-                    .map_err(|e| format!("Cannot replace {}: {e}", item.path))?;
+                fs::write(&dst_file, &payload_bytes)
+                    .map_err(|e| format!("Cannot write {}: {e}", item.path))?;
             }
             other => {
                 return Err(format!(
@@ -227,14 +342,14 @@ pub fn run_install(
         emit_step(&tx, frac, format!("Patched: {}", item.path));
     }
 
-    for item in &manifest.added_files {
+    for item in add_items {
         let dst_file = dst_canon.join(&item.path);
         if let Some(parent) = dst_file.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
         }
-        let payload_file = payload_dir.join(&item.payload_file);
-        fs::copy(&payload_file, &dst_file)
-            .map_err(|e| format!("Cannot copy added file {}: {e}", item.path))?;
+        let payload_bytes = payload.read_bytes(&item.payload_file)?;
+        fs::write(&dst_file, &payload_bytes)
+            .map_err(|e| format!("Cannot write added file {}: {e}", item.path))?;
 
         let actual_hash = sha256_file(&dst_file)?;
         if actual_hash != item.sha256 {
@@ -276,9 +391,9 @@ mod tests {
         let root = make_temp_dir("ok");
         let orig = root.join("orig");
         let dest = root.join("dest");
-        let payload = root.join("payload");
+        let payload_dir = root.join("payload");
         fs::create_dir_all(&orig).unwrap();
-        fs::create_dir_all(payload.join("files")).unwrap();
+        fs::create_dir_all(payload_dir.join("files")).unwrap();
 
         let orig_script = b"jp_line_original";
         let patched_script = b"es_line_translated_longer!";
@@ -286,14 +401,14 @@ mod tests {
         fs::write(orig.join("untouched.bin"), b"keep_me").unwrap();
 
         let diff = apply_xor_diff(orig_script, patched_script);
-        fs::write(payload.join("files/script.txt.xordiff"), &diff).unwrap();
-        fs::write(payload.join("files/extra.txt"), b"added_file").unwrap();
+        fs::write(payload_dir.join("files/script.txt.xordiff"), &diff).unwrap();
+        fs::write(payload_dir.join("files/extra.txt"), b"added_file").unwrap();
 
         let orig_hash = sha256_file(&orig.join("script.txt")).unwrap();
         let mut h_patched = Sha256::new();
         h_patched.update(patched_script);
         let patched_hash = format!("{:x}", h_patched.finalize());
-        let added_hash = sha256_file(&payload.join("files/extra.txt")).unwrap();
+        let added_hash = sha256_file(&payload_dir.join("files/extra.txt")).unwrap();
 
         let mut source_integrity = BTreeMap::new();
         source_integrity.insert("script.txt".to_string(), orig_hash.clone());
@@ -303,6 +418,9 @@ mod tests {
             project_id: "demo".to_string(),
             title: Some("Demo VN".to_string()),
             target_lang: "es-419".to_string(),
+            languages: vec!["es-419".to_string()],
+            game_exe: Some("Game.exe".to_string()),
+            includes_locale_shim: true,
             source_integrity,
             modified_files: vec![ModifiedFileEntry {
                 path: "script.txt".to_string(),
@@ -310,24 +428,28 @@ mod tests {
                 patched_sha256: patched_hash,
                 strategy: "xor_diff".to_string(),
                 payload_file: "files/script.txt.xordiff".to_string(),
+                lang: None,
             }],
             added_files: vec![AddedFileEntry {
                 path: "extra.txt".to_string(),
                 sha256: added_hash,
                 payload_file: "files/extra.txt".to_string(),
+                lang: None,
             }],
         };
 
-        run_install(&orig, &dest, &payload, &manifest, None).unwrap();
+        let payload = PayloadSource::Directory(payload_dir);
+        run_install(&orig, &dest, &payload, &manifest, None, None).unwrap();
 
         assert_eq!(fs::read(dest.join("script.txt")).unwrap(), patched_script);
         assert_eq!(fs::read(dest.join("untouched.bin")).unwrap(), b"keep_me");
         assert_eq!(fs::read(dest.join("extra.txt")).unwrap(), b"added_file");
         assert_eq!(fs::read(orig.join("script.txt")).unwrap(), orig_script);
+        assert_eq!(manifest.monogram(), "DV");
 
         fs::write(orig.join("script.txt"), b"tampered").unwrap();
         let dest2 = root.join("dest2");
-        assert!(run_install(&orig, &dest2, &payload, &manifest, None).is_err());
+        assert!(run_install(&orig, &dest2, &payload, &manifest, None, None).is_err());
 
         let _ = fs::remove_dir_all(&root);
     }

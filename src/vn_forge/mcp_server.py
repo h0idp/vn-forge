@@ -43,6 +43,7 @@ from .re_tools import (
     scan_text_encodings,
 )
 from .schemas import Glossary, ProjectMeta, ScriptDocument
+from .smoke_test import smoke_test_game
 from .state import load_state, save_state, update_stage
 from .tm import TranslationMemory, prefill_duplicates
 from .tool_manager import install_common_tools, register_external_tool, run_managed_tool
@@ -133,16 +134,38 @@ def extract_scripts(
     scripts_path = wdir / "scripts.json"
     scripts_path.write_text(doc.model_dump_json(indent=2), encoding="utf-8")
 
+    # Preserve the real untouched original game directory even when extracting via intermediate JSONs
+    resolved_src = Path(source_dir).resolve()
+    extra_meta: dict[str, Any] = {}
+    proj_cfg = wdir.parent / "vn-forge.json"
+    if proj_cfg.is_file():
+        try:
+            cfg_src = json.loads(proj_cfg.read_text(encoding="utf-8")).get("paths", {}).get("source_dir")
+            if cfg_src and Path(cfg_src).is_dir():
+                extra_meta["original_game_dir"] = str(Path(cfg_src).resolve())
+        except Exception:
+            pass
+    elif (wdir / "source_manifest.json").is_file():
+        try:
+            man_src = json.loads((wdir / "source_manifest.json").read_text(encoding="utf-8")).get("source_dir")
+            if man_src and Path(man_src).is_dir():
+                extra_meta["original_game_dir"] = str(Path(man_src).resolve())
+        except Exception:
+            pass
+    if extra_meta.get("original_game_dir") and extra_meta["original_game_dir"] != str(resolved_src):
+        extra_meta["extract_input_dir"] = str(resolved_src)
+
     meta = ProjectMeta(
         project_id=project_id,
         title=title,
-        source_dir=str(Path(source_dir).resolve()),
+        source_dir=extra_meta.get("original_game_dir") or str(resolved_src),
         engine_id=doc.engine_id,
         adapter=adapter_id,
         source_lang=source_lang,
         target_lang=target_lang,
         encoding=encoding,
         max_line_chars=max_line_chars,
+        extra=extra_meta,
     )
     meta_path = wdir / "meta.json"
     meta_path.write_text(meta.model_dump_json(indent=2), encoding="utf-8")
@@ -469,15 +492,36 @@ def reinject_scripts(
 
 
 @mcp.tool()
+def smoke_test_game_tool(
+    patched_dir: str,
+    work_dir: str | None = None,
+    exe_name: str | None = None,
+    wait_s: float = 5.0,
+) -> dict[str, Any]:
+    """MANDATORY Phase 4 gate: launch the patched game natively (NO Locale Emulator), detect crashes, Win32 error dialogs, and newly written exception logs (e.g. KiriKiri `*.console.log`, Ren'Py `traceback.txt`)."""
+    return smoke_test_game(
+        patched_dir=patched_dir,
+        exe_name=exe_name,
+        wait_s=wait_s,
+        work_dir=work_dir,
+    )
+
+
+@mcp.tool()
 def build_patch_handoff(
     work_dir: str,
     original_dir: str,
     patched_dir: str,
     bundle_payload: bool = True,
     use_xor_diff: bool = True,
+    require_smoke_test: bool = False,
 ) -> dict[str, Any]:
     """Generate `work/patch_manifest.json` (and optional `work/payload/` bundle) for the standalone Rust GUI patcher."""
     wdir = Path(work_dir)
+    if require_smoke_test and not load_state(work_dir).smoke_test_passed:
+        raise RuntimeError(
+            "Smoke test has not passed yet. Run `smoke_test_game_tool(patched_dir, work_dir=work_dir)` first."
+        )
     meta = ProjectMeta.model_validate_json((wdir / "meta.json").read_text(encoding="utf-8"))
     out = wdir / "patch_manifest.json"
     pdir = (wdir / "payload") if bundle_payload else None
@@ -508,9 +552,10 @@ def build_rust_patcher_tool(
     icon_path: str | None = None,
     exe_name: str | None = None,
     version: str = "1.0.0.0",
-    copy_payload: bool = True,
+    embed_payload: bool = True,
+    copy_payload: bool = False,
 ) -> dict[str, Any]:
-    """Compile a per-game standalone Rust GUI `.exe` patcher embedding the game's title, version, and `.ico` icon."""
+    """Compile a self-contained single-`.exe` Rust GUI patcher embedding the payload, game title, PE metadata, and game icon (auto-extracted from `.ico` or the game `.exe`)."""
     return build_rust_patcher(
         work_dir=work_dir,
         output_dir=output_dir,
@@ -518,6 +563,7 @@ def build_rust_patcher_tool(
         icon_path=icon_path,
         exe_name=exe_name,
         version=version,
+        embed_payload=embed_payload,
         copy_payload=copy_payload,
     )
 

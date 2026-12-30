@@ -1,4 +1,4 @@
-"""Patch handoff manifest & payload bundle generator for the standalone Rust GUI patcher."""
+"""Patch handoff manifest, self-contained payload bundler & per-game Rust GUI patcher builder."""
 
 from __future__ import annotations
 
@@ -10,11 +10,23 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .icon_extract import extract_icon_from_pe, find_primary_game_exe, ico_to_rgba
 from .manifest import sha256_file
 from .schemas import utc_now_iso
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PATCHER_DIR = REPO_ROOT / "patcher"
+
+RUNTIME_LOG_SUFFIXES = (".console.log", ".dmp", ".tmp")
+RUNTIME_LOG_NAMES = {
+    "traceback.txt",
+    "log.txt",
+    "errors.txt",
+    "output_log.txt",
+    "crash.log",
+    "thumbs.db",
+    "desktop.ini",
+}
 
 
 def sanitize_exe_stem(title: str) -> str:
@@ -33,11 +45,22 @@ def normalize_win_version(version: str) -> str:
     return ".".join(nums)
 
 
-def find_game_icon(source_dir: str | Path) -> Path | None:
-    """Search `source_dir` (read-only) for a game `.ico` file, preferring top-level icons."""
+def _is_ephemeral_runtime_artifact(rel_posix: str) -> bool:
+    name = rel_posix.rsplit("/", 1)[-1].lower()
+    if name in RUNTIME_LOG_NAMES:
+        return True
+    return any(name.endswith(suf) for suf in RUNTIME_LOG_SUFFIXES)
+
+
+def find_game_icon(
+    source_dir: str | Path,
+    extract_to: str | Path | None = None,
+) -> Path | None:
+    """Locate a game `.ico` inside `source_dir`, or extract the primary PE icon from the game's `.exe`."""
     root = Path(source_dir)
     if not root.is_dir():
         return None
+
     preferred_names = ("icon.ico", "game.ico", "app.ico")
     top_icos = [p for p in sorted(root.iterdir()) if p.is_file() and p.suffix.lower() == ".ico"]
     for name in preferred_names:
@@ -49,7 +72,64 @@ def find_game_icon(source_dir: str | Path) -> Path | None:
     for p in sorted(root.rglob("*.ico")):
         if p.is_file():
             return p.resolve()
+
+    # Fallback: extract RT_GROUP_ICON / RT_ICON directly from the main game executable
+    if extract_to is not None:
+        primary_exe = find_primary_game_exe(root)
+        if primary_exe is not None:
+            extracted = extract_icon_from_pe(primary_exe, extract_to)
+            if extracted is not None:
+                return extracted
+        for exe in sorted(root.glob("*.exe")):
+            if exe.resolve() == primary_exe:
+                continue
+            extracted = extract_icon_from_pe(exe, extract_to)
+            if extracted is not None:
+                return extracted
     return None
+
+
+def _resolve_original_game_dir(wdir: Path, meta_data: dict[str, Any]) -> Path | None:
+    """Resolve the real untouched `original/` directory even when `meta.source_dir` was an intermediate JSON dir."""
+    candidates: list[str] = []
+
+    # 1. Sibling `vn-forge.json` (created by `init_project`)
+    proj_cfg = wdir.parent / "vn-forge.json"
+    if proj_cfg.is_file():
+        try:
+            cfg = json.loads(proj_cfg.read_text(encoding="utf-8"))
+            src = cfg.get("paths", {}).get("source_dir")
+            if src:
+                candidates.append(src)
+        except Exception:
+            pass
+
+    # 2. `work/source_manifest.json`
+    manifest_src = wdir / "source_manifest.json"
+    if manifest_src.is_file():
+        try:
+            sm = json.loads(manifest_src.read_text(encoding="utf-8"))
+            if sm.get("source_dir"):
+                candidates.append(sm["source_dir"])
+        except Exception:
+            pass
+
+    # 3. `meta.json` (`extra.original_game_dir` then `source_dir`)
+    extra_orig = (meta_data.get("extra") or {}).get("original_game_dir")
+    if extra_orig:
+        candidates.append(str(extra_orig))
+    if meta_data.get("source_dir"):
+        candidates.append(str(meta_data["source_dir"]))
+
+    # Prefer directories that actually contain a `.exe` or `.ico`
+    valid_dirs: list[Path] = []
+    for c in candidates:
+        p = Path(c)
+        if p.is_dir():
+            valid_dirs.append(p.resolve())
+            if any(x.suffix.lower() in (".exe", ".ico") for x in p.iterdir() if x.is_file()):
+                return p.resolve()
+    return valid_dirs[0] if valid_dirs else None
 
 
 def _make_xor_diff(orig_bytes: bytes, patched_bytes: bytes) -> bytes:
@@ -63,6 +143,33 @@ def _make_xor_diff(orig_bytes: bytes, patched_bytes: bytes) -> bytes:
     return bytes(out)
 
 
+def _select_anchor_files_for_integrity(orig_root: Path) -> list[Path]:
+    """Select key identifying files from `orig_root` so `source_integrity` is never empty."""
+    top_files = [p for p in sorted(orig_root.iterdir()) if p.is_file()]
+    anchors: list[Path] = []
+
+    primary_exe = find_primary_game_exe(orig_root)
+    if primary_exe is not None:
+        anchors.append(primary_exe)
+
+    for p in top_files:
+        if p.resolve() in {a.resolve() for a in anchors}:
+            continue
+        if p.suffix.lower() in (".exe", ".dll") and p.stat().st_size <= 50 * 1024 * 1024:
+            anchors.append(p)
+        if len(anchors) >= 3:
+            break
+
+    if not anchors:
+        # Non-Windows or script-only layouts: anchor up to 3 small/medium files
+        all_files = sorted(
+            (p for p in orig_root.rglob("*") if p.is_file()),
+            key=lambda p: p.stat().st_size,
+        )
+        anchors.extend(all_files[:3])
+    return anchors
+
+
 def build_patch_manifest(
     project_id: str,
     target_lang: str,
@@ -72,6 +179,7 @@ def build_patch_manifest(
     title: str | None = None,
     payload_dir: str | Path | None = None,
     use_xor_diff: bool = True,
+    ignore_runtime_logs: bool = True,
 ) -> dict[str, Any]:
     """Compare original vs patched builds, emit `patch_manifest.json`, and optionally build `payload/`."""
     orig_root = Path(original_dir).resolve()
@@ -83,6 +191,8 @@ def build_patch_manifest(
 
     pdir = Path(payload_dir).resolve() if payload_dir is not None else None
     if pdir is not None:
+        if (pdir / "files").exists():
+            shutil.rmtree(pdir / "files")
         (pdir / "files").mkdir(parents=True, exist_ok=True)
 
     modified_files: list[dict[str, Any]] = []
@@ -98,6 +208,8 @@ def build_patch_manifest(
         patched_size = patched_file.stat().st_size
 
         if not orig_file.is_file():
+            if ignore_runtime_logs and _is_ephemeral_runtime_artifact(rel):
+                continue
             payload_rel = f"files/{rel}"
             if pdir is not None:
                 dst = pdir / payload_rel
@@ -139,12 +251,27 @@ def build_patch_manifest(
                 }
             )
 
+    # Always anchor key original game files in `source_integrity` (even for 0-mod / add-only patches)
+    # so the standalone patcher strictly verifies the user selected the right game folder.
+    for anchor in _select_anchor_files_for_integrity(orig_root):
+        rel = anchor.relative_to(orig_root).as_posix()
+        if rel not in source_integrity:
+            source_integrity[rel] = sha256_file(anchor)
+
+    primary_exe = find_primary_game_exe(orig_root)
+    includes_shim = any(
+        Path(a["path"]).name.lower() == "version.dll" for a in added_files
+    )
+
     payload = {
         "schema_version": "1.0.0",
         "generated_at": utc_now_iso(),
         "project_id": project_id,
         "title": title or project_id,
         "target_lang": target_lang,
+        "languages": [target_lang],
+        "game_exe": primary_exe.name if primary_exe is not None else None,
+        "includes_locale_shim": includes_shim,
         "source_integrity": source_integrity,
         "modified_count": len(modified_files),
         "added_count": len(added_files),
@@ -169,10 +296,11 @@ def build_rust_patcher(
     exe_name: str | None = None,
     version: str = "1.0.0.0",
     patcher_dir: str | Path | None = None,
-    copy_payload: bool = True,
+    embed_payload: bool = True,
+    copy_payload: bool = False,
     timeout_s: int = 600,
 ) -> dict[str, Any]:
-    """Compile a customized standalone Rust GUI `.exe` patcher with the game's name & icon."""
+    """Compile a self-contained standalone Rust GUI `.exe` patcher embedding the payload, game name & `.ico` icon."""
     wdir = Path(work_dir).resolve()
     pdir = Path(patcher_dir).resolve() if patcher_dir else DEFAULT_PATCHER_DIR
     if not (pdir / "Cargo.toml").is_file():
@@ -199,6 +327,11 @@ def build_rust_patcher(
         or meta_data.get("project_id")
         or "vn-forge Patch"
     )
+    game_display_title = (
+        resolved_title[:-6].strip()
+        if resolved_title.lower().endswith(" patch")
+        else resolved_title
+    )
     patch_display_title = (
         resolved_title if resolved_title.lower().endswith("patch") else f"{resolved_title} Patch"
     )
@@ -212,19 +345,43 @@ def build_rust_patcher(
         if not cand.is_file():
             raise FileNotFoundError(f"Icon file not found: {cand}")
         resolved_icon = cand
-    elif meta_data.get("source_dir"):
-        resolved_icon = find_game_icon(meta_data["source_dir"])
+    else:
+        real_orig = _resolve_original_game_dir(wdir, meta_data)
+        if real_orig is not None:
+            resolved_icon = find_game_icon(real_orig, extract_to=wdir / "game_icon.ico")
+
+    src_payload = wdir / "payload"
+    payload_embedded = False
+    if embed_payload and (src_payload / "patch_manifest.json").is_file():
+        payload_embedded = True
 
     win_ver = normalize_win_version(version)
     env = os.environ.copy()
+    env["VN_FORGE_GAME_TITLE"] = game_display_title
     env["VN_FORGE_PATCH_TITLE"] = patch_display_title
     env["VN_FORGE_PATCH_DESCRIPTION"] = f"{patch_display_title} — Standalone Visual Novel Patcher"
     env["VN_FORGE_PATCH_FILENAME"] = resolved_exe_name
     env["VN_FORGE_PATCH_VERSION"] = win_ver
     if resolved_icon is not None:
         env["VN_FORGE_PATCH_ICON"] = str(resolved_icon)
+        rgba_decoded = ico_to_rgba(resolved_icon)
+        if rgba_decoded is not None:
+            iw, ih, rgba_bytes = rgba_decoded
+            rgba_file = wdir / "game_icon.rgba"
+            rgba_file.write_bytes(rgba_bytes)
+            env["VN_FORGE_PATCH_ICON_RGBA"] = str(rgba_file)
+            env["VN_FORGE_PATCH_ICON_W"] = str(iw)
+            env["VN_FORGE_PATCH_ICON_H"] = str(ih)
+        else:
+            for k in ("VN_FORGE_PATCH_ICON_RGBA", "VN_FORGE_PATCH_ICON_W", "VN_FORGE_PATCH_ICON_H"):
+                env.pop(k, None)
     else:
-        env.pop("VN_FORGE_PATCH_ICON", None)
+        for k in ("VN_FORGE_PATCH_ICON", "VN_FORGE_PATCH_ICON_RGBA", "VN_FORGE_PATCH_ICON_W", "VN_FORGE_PATCH_ICON_H"):
+            env.pop(k, None)
+    if payload_embedded:
+        env["VN_FORGE_EMBED_PAYLOAD_DIR"] = str(src_payload)
+    else:
+        env.pop("VN_FORGE_EMBED_PAYLOAD_DIR", None)
 
     proc = subprocess.run(
         ["cargo", "build", "--release"],
@@ -256,7 +413,6 @@ def build_rust_patcher(
     shutil.copy2(built_exe, final_exe)
 
     payload_copied = False
-    src_payload = wdir / "payload"
     if copy_payload and src_payload.is_dir():
         dst_payload = out_dir / "payload"
         if dst_payload.exists():
@@ -267,11 +423,13 @@ def build_rust_patcher(
     return {
         "ok": True,
         "title": patch_display_title,
+        "game_title": game_display_title,
         "version": win_ver,
         "icon_used": str(resolved_icon) if resolved_icon else None,
         "exe_path": str(final_exe),
         "exe_size_bytes": final_exe.stat().st_size,
         "exe_sha256": sha256_file(final_exe),
+        "payload_embedded": payload_embedded,
         "payload_copied": payload_copied,
         "output_dir": str(out_dir),
     }

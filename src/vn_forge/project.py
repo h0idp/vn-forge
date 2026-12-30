@@ -61,8 +61,9 @@ def _render_project_agents_md(config: dict[str, Any]) -> str:
         "plan batches, pause ONCE at the User Checkpoint, translate (`Agent` / `API` / `Hybrid`), and pass strict QA "
         "(`validate_translations(..., strict_untranslated=true)` with max 2 repair attempts).\n"
         "3. **`vn-extractor` (Phase 4):** Verify originals untouched (`verify_source_manifest`), re-inject into `patched/`, "
-        "build `version.dll` locale shim if needed (`build_locale_shim_tool`), emit `work/payload/` (`build_patch_handoff`), "
-        "and compile the per-game GUI patcher into `release/` (`build_rust_patcher_tool`).\n"
+        "build `version.dll` locale shim if needed (`build_locale_shim_tool`), run the MANDATORY native launch smoke test "
+        "(`smoke_test_game_tool` — must pass with 0 crashes/dialogs/log errors), emit `work/payload/` (`build_patch_handoff`), "
+        "and compile the self-contained single-`.exe` Rust GUI patcher into `release/` (`build_rust_patcher_tool`).\n"
     )
 
 

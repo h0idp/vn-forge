@@ -131,11 +131,14 @@ class RunState(BaseModel):
         "translating",
         "qa_passed",
         "reinjected",
+        "smoke_tested",
+        "smoke_test_failed",
         "handoff_ready",
     ] = "init"
     translation_mode: Literal["agent", "api", "hybrid"] = "hybrid"
     roundtrip_passed: bool = False
     user_checkpoint_approved: bool = False
+    smoke_test_passed: bool = False
     completed_batches: list[str] = Field(default_factory=list)
     flagged_ids: list[str] = Field(default_factory=list)
     qa_error_streaks: dict[str, int] = Field(default_factory=dict)

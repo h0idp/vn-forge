@@ -22,6 +22,7 @@ from .re_tools import (
     scan_text_encodings,
 )
 from .schemas import ProjectMeta, ScriptDocument
+from .smoke_test import smoke_test_game
 from .tool_manager import install_common_tools, run_managed_tool
 from .validator import validate_document
 
@@ -106,7 +107,14 @@ def main(argv: list[str] | None = None) -> int:
     p_bp.add_argument("--icon", default=None, help="Path to game .ico file (auto-detected from source_dir if omitted).")
     p_bp.add_argument("--exe-name", default=None, help="Output executable filename (default: <Title>-Patch.exe).")
     p_bp.add_argument("--version", default="1.0.0.0", help="Patch version (e.g. 1.0.0.0).")
-    p_bp.add_argument("--no-payload", action="store_true", help="Do not copy work/payload/ next to the compiled .exe.")
+    p_bp.add_argument("--no-embed", action="store_true", help="Do not embed work/payload/ inside the .exe (use external payload/).")
+    p_bp.add_argument("--copy-payload", action="store_true", help="Also copy external work/payload/ next to the compiled .exe.")
+
+    p_st = sub.add_parser("smoke-test", help="Launch patched game natively (no Locale Emulator) and scan for crashes/dialogs/logs.")
+    p_st.add_argument("patched_dir")
+    p_st.add_argument("--work-dir", default=None)
+    p_st.add_argument("--exe", default=None, help="Optional executable filename inside patched_dir.")
+    p_st.add_argument("--wait", type=float, default=5.0, help="Seconds to observe native startup.")
 
     p_lc = sub.add_parser("check-locale", help="Assess whether a game directory risks requiring Locale Emulator on modern Windows.")
     p_lc.add_argument("source_dir")
@@ -210,7 +218,17 @@ def main(argv: list[str] | None = None) -> int:
             icon_path=args.icon,
             exe_name=args.exe_name,
             version=args.version,
-            copy_payload=not args.no_payload,
+            embed_payload=not args.no_embed,
+            copy_payload=args.copy_payload or args.no_embed,
+        )
+        _print_json(res)
+        return 0 if res["ok"] else 1
+    elif args.command == "smoke-test":
+        res = smoke_test_game(
+            patched_dir=args.patched_dir,
+            exe_name=args.exe,
+            wait_s=args.wait,
+            work_dir=args.work_dir,
         )
         _print_json(res)
         return 0 if res["ok"] else 1
