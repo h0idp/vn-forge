@@ -16,6 +16,7 @@ mod dllmain {
     use std::ffi::c_void;
 
     const DLL_PROCESS_ATTACH: u32 = 1;
+    const DLL_PROCESS_DETACH: u32 = 0;
 
     #[link(name = "kernel32")]
     extern "system" {
@@ -31,6 +32,8 @@ mod dllmain {
         if fdw_reason == DLL_PROCESS_ATTACH {
             let _ = DisableThreadLibraryCalls(hinst_dll);
             crate::hooks::install_all_hooks(hinst_dll);
+        } else if fdw_reason == DLL_PROCESS_DETACH {
+            crate::display::cleanup();
         }
         1
     }

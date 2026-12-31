@@ -80,6 +80,10 @@ def render_shim_ini(
     hook_window_text: bool = True,
     hook_menus: bool = True,
     hook_fonts: bool = True,
+    hook_display: bool = False,
+    logical_width: int = 800,
+    logical_height: int = 600,
+    extra_args: str = "",
 ) -> str:
     """Render a deterministic `vn_forge_shim.ini` configuration string."""
     b = lambda v: "true" if v else "false"
@@ -104,6 +108,12 @@ def render_shim_ini(
         f"hook_menus={b(hook_menus)}",
         f"hook_fonts={b(hook_fonts)}",
         "",
+        "[display]",
+        f"hook_display={b(hook_display)}",
+        f"logical_width={int(logical_width)}",
+        f"logical_height={int(logical_height)}",
+        f"extra_args={extra_args.strip()}",
+        "",
     ]
     return "\n".join(lines)
 
@@ -123,6 +133,10 @@ def write_shim_config(
     hook_window_text: bool | None = None,
     hook_menus: bool | None = None,
     hook_fonts: bool | None = None,
+    hook_display: bool = False,
+    logical_width: int = 800,
+    logical_height: int = 600,
+    extra_args: str = "",
 ) -> Path:
     """Write `vn_forge_shim.ini` inside `output_dir` using an optional preset + overrides."""
     base = dict(PRESETS.get(preset or "cp932_legacy", PRESETS["cp932_legacy"]))
@@ -162,6 +176,10 @@ def write_shim_config(
             hook_window_text=base["hook_window_text"],
             hook_menus=base["hook_menus"],
             hook_fonts=base["hook_fonts"],
+            hook_display=hook_display,
+            logical_width=logical_width,
+            logical_height=logical_height,
+            extra_args=extra_args,
         ),
         encoding="utf-8",
     )
@@ -208,6 +226,10 @@ def build_locale_shim(
     hook_window_text: bool | None = None,
     hook_menus: bool | None = None,
     hook_fonts: bool | None = None,
+    hook_display: bool = False,
+    logical_width: int = 800,
+    logical_height: int = 600,
+    extra_args: str = "",
     product_name: str = "vn-forge Locale Compatibility Shim",
     version: str = "1.0.0.0",
     shim_dir: str | Path | None = None,
@@ -296,6 +318,10 @@ def build_locale_shim(
         hook_window_text=hook_window_text,
         hook_menus=hook_menus,
         hook_fonts=hook_fonts,
+        hook_display=hook_display,
+        logical_width=logical_width,
+        logical_height=logical_height,
+        extra_args=extra_args,
     )
 
     return {

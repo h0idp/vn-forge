@@ -1,15 +1,18 @@
-//! Full virtual borderless-fullscreen display hook ported from LOST M (`pantalla_moderna.c`).
+//! Full virtual borderless-fullscreen display hook ported from LOST M (`pantalla_moderna.c`),
+//! extended to support multi-window / Delphi / KiriKiri2 (`TTVPWindowForm` + `TScrollBox`)
+//! and safe `HWND_TOP` fullscreen (so Alt-Tab and Win+Shift+S screenshots work cleanly).
 //!
 //! Intercepts `ChangeDisplaySettingsA/W`, `SetWindowPos`, `GetDC`, `ReleaseDC`,
-//! `BeginPaint`, `EndPaint`, `ScreenToClient`, and `ClientToScreen` so fixed-resolution
-//! GDI visual novels stay at native desktop resolution with aspect-ratio-preserving scaling,
-//! preventing Alt-Tab window resizing on other open Windows applications.
+//! `BeginPaint`, `EndPaint`, `ScreenToClient`, `ClientToScreen`, and mouse client coords
+//! so fixed-resolution GDI visual novels stay at native desktop resolution with
+//! aspect-ratio-preserving scaling, preventing Alt-Tab window resizing on Windows.
 
 #![cfg(target_os = "windows")]
 
 use std::ffi::c_void;
 use std::sync::Mutex;
 
+const GWL_WNDPROC: i32 = -4;
 const GWL_STYLE: i32 = -16;
 const GWL_EXSTYLE: i32 = -20;
 const WS_POPUP: i32 = 0x8000_0000u32 as i32;
@@ -19,17 +22,32 @@ const WS_CLIPCHILDREN: i32 = 0x0200_0000;
 const MONITOR_DEFAULTTONEAREST: u32 = 2;
 const SWP_NOSIZE: u32 = 0x0001;
 const SWP_NOMOVE: u32 = 0x0002;
+const SWP_NOZORDER: u32 = 0x0004;
 const SWP_FRAMECHANGED: u32 = 0x0020;
 const SWP_SHOWWINDOW: u32 = 0x0040;
-const HWND_TOPMOST: *mut c_void = (-1isize) as *mut c_void;
+const HWND_TOP: *mut c_void = std::ptr::null_mut();
+const HWND_NOTOPMOST: *mut c_void = (-2isize) as *mut c_void;
 
 const CDS_TEST: u32 = 0x0000_0002;
 const DISP_CHANGE_SUCCESSFUL: i32 = 0;
+const WM_ERASEBKGND: u32 = 0x0014;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
 const SMTO_BLOCK: u32 = 0x0001;
 const SMTO_ABORTIFHUNG: u32 = 0x0002;
 const SM_CXSCREEN: i32 = 0;
 const SM_CYSCREEN: i32 = 1;
+const ERROR_MOD_NOT_FOUND: u32 = 126;
+
+const WM_MOUSEMOVE: u32 = 0x0200;
+const WM_LBUTTONDOWN: u32 = 0x0201;
+const WM_LBUTTONUP: u32 = 0x0202;
+const WM_LBUTTONDBLCLK: u32 = 0x0203;
+const WM_RBUTTONDOWN: u32 = 0x0204;
+const WM_RBUTTONUP: u32 = 0x0205;
+const WM_RBUTTONDBLCLK: u32 = 0x0206;
+const WM_MBUTTONDOWN: u32 = 0x0207;
+const WM_MBUTTONUP: u32 = 0x0208;
+const WM_MBUTTONDBLCLK: u32 = 0x0209;
 
 const BI_RGB: u32 = 0;
 const DIB_RGB_COLORS: u32 = 0;
@@ -106,11 +124,19 @@ struct DisplayState {
     enabled: bool,
     modern_mode: bool,
     hwnd_game: *mut c_void,
+    hwnd_canvas: *mut c_void,
+    subclassed_hwnd: *mut c_void,
+    orig_wndproc: isize,
+    has_saved_window: bool,
+    saved_style: i32,
+    saved_ex_style: i32,
+    saved_rect: Rect,
     logical_width: i32,
     logical_height: i32,
     mem_dc: *mut c_void,
     mem_bmp: *mut c_void,
     mem_bmp_prev: *mut c_void,
+    mem_dirty: bool,
     back_dc: *mut c_void,
     back_bmp: *mut c_void,
     back_bmp_prev: *mut c_void,
@@ -126,16 +152,44 @@ impl DisplayState {
             enabled: false,
             modern_mode: false,
             hwnd_game: std::ptr::null_mut(),
+            hwnd_canvas: std::ptr::null_mut(),
+            subclassed_hwnd: std::ptr::null_mut(),
+            orig_wndproc: 0,
+            has_saved_window: false,
+            saved_style: 0,
+            saved_ex_style: 0,
+            saved_rect: Rect {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            },
             logical_width: 800,
             logical_height: 600,
             mem_dc: std::ptr::null_mut(),
             mem_bmp: std::ptr::null_mut(),
             mem_bmp_prev: std::ptr::null_mut(),
+            mem_dirty: false,
             back_dc: std::ptr::null_mut(),
             back_bmp: std::ptr::null_mut(),
             back_bmp_prev: std::ptr::null_mut(),
             back_width: 0,
             back_height: 0,
+        }
+    }
+
+    fn is_target_hwnd(&self, hwnd: *mut c_void) -> bool {
+        if hwnd.is_null() {
+            return false;
+        }
+        hwnd == self.hwnd_canvas || hwnd == self.hwnd_game
+    }
+
+    fn present_hwnd(&self) -> *mut c_void {
+        if !self.hwnd_canvas.is_null() {
+            self.hwnd_canvas
+        } else {
+            self.hwnd_game
         }
     }
 }
@@ -145,14 +199,49 @@ thread_local! {
     static PAINT_STACK: std::cell::RefCell<Vec<PaintState>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+type EnumWindowsCallback = unsafe extern "system" fn(*mut c_void, isize) -> i32;
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentProcessId() -> u32;
+    fn SetLastError(dw_err_code: u32);
+    fn LoadLibraryA(lp_lib_file_name: *const u8) -> *mut c_void;
+    fn LoadLibraryExA(
+        lp_lib_file_name: *const u8,
+        h_file: *mut c_void,
+        dw_flags: u32,
+    ) -> *mut c_void;
+}
+
 #[link(name = "user32")]
 extern "system" {
     fn IsWindow(hwnd: *mut c_void) -> i32;
+    fn IsWindowVisible(hwnd: *mut c_void) -> i32;
+    fn GetWindowThreadProcessId(hwnd: *mut c_void, lpdw_process_id: *mut u32) -> u32;
+    fn EnumWindows(lp_enum_func: EnumWindowsCallback, l_param: isize) -> i32;
+    fn EnumChildWindows(
+        hwnd_parent: *mut c_void,
+        lp_enum_func: EnumWindowsCallback,
+        l_param: isize,
+    ) -> i32;
     fn GetClientRect(hwnd: *mut c_void, lp_rect: *mut Rect) -> i32;
+    fn GetWindowRect(hwnd: *mut c_void, lp_rect: *mut Rect) -> i32;
     fn GetSystemMetrics(n_index: i32) -> i32;
     fn MonitorFromWindow(hwnd: *mut c_void, dw_flags: u32) -> *mut c_void;
     fn GetMonitorInfoW(hmonitor: *mut c_void, lpmi: *mut MonitorInfo) -> i32;
+    fn GetWindowLongA(hwnd: *mut c_void, n_index: i32) -> i32;
     fn SetWindowLongA(hwnd: *mut c_void, n_index: i32, dw_new_long: i32) -> i32;
+    #[cfg(target_pointer_width = "64")]
+    fn SetWindowLongPtrA(hwnd: *mut c_void, n_index: i32, dw_new_long: isize) -> isize;
+    fn CallWindowProcA(
+        lp_prev_wnd_func: isize,
+        hwnd: *mut c_void,
+        msg: u32,
+        w_param: usize,
+        l_param: isize,
+    ) -> isize;
+    fn DefWindowProcA(hwnd: *mut c_void, msg: u32, w_param: usize, l_param: isize) -> isize;
+    fn InvalidateRect(hwnd: *mut c_void, lp_rect: *const Rect, b_erase: i32) -> i32;
     fn SetWindowPos(
         hwnd: *mut c_void,
         hwnd_insert_after: *mut c_void,
@@ -218,8 +307,34 @@ extern "system" {
         h_src: i32,
         rop: u32,
     ) -> i32;
+    fn StretchDIBits(
+        hdc: *mut c_void,
+        x_dest: i32,
+        y_dest: i32,
+        dest_width: i32,
+        dest_height: i32,
+        x_src: i32,
+        y_src: i32,
+        src_width: i32,
+        src_height: i32,
+        lp_bits: *const c_void,
+        lpbmi: *const c_void,
+        i_usage: u32,
+        rop: u32,
+    ) -> i32;
     fn SetStretchBltMode(hdc: *mut c_void, mode: i32) -> i32;
     fn SetBrushOrgEx(hdc: *mut c_void, x: i32, y: i32, lppt: *mut Point) -> i32;
+}
+
+unsafe fn set_wndproc_ptr(hwnd: *mut c_void, proc_ptr: isize) -> isize {
+    #[cfg(target_pointer_width = "64")]
+    {
+        SetWindowLongPtrA(hwnd, GWL_WNDPROC, proc_ptr)
+    }
+    #[cfg(target_pointer_width = "32")]
+    {
+        SetWindowLongA(hwnd, GWL_WNDPROC, proc_ptr as i32) as isize
+    }
 }
 
 pub fn init(enabled: bool, logical_width: i32, logical_height: i32) {
@@ -232,6 +347,110 @@ pub fn init(enabled: bool, logical_width: i32, logical_height: i32) {
     }
 }
 
+pub fn cleanup() {
+    if let Ok(mut st) = STATE.lock() {
+        release_backbuffer(&mut st);
+        unsafe {
+            if !st.mem_dc.is_null() {
+                if !st.mem_bmp_prev.is_null() {
+                    let _ = SelectObject(st.mem_dc, st.mem_bmp_prev);
+                    st.mem_bmp_prev = std::ptr::null_mut();
+                }
+                if !st.mem_bmp.is_null() {
+                    let _ = DeleteObject(st.mem_bmp);
+                    st.mem_bmp = std::ptr::null_mut();
+                }
+                let _ = DeleteDC(st.mem_dc);
+                st.mem_dc = std::ptr::null_mut();
+            }
+        }
+        st.modern_mode = false;
+        st.hwnd_game = std::ptr::null_mut();
+        st.hwnd_canvas = std::ptr::null_mut();
+    }
+}
+
+unsafe fn client_area(hwnd: *mut c_void) -> i64 {
+    if hwnd.is_null() || IsWindow(hwnd) == 0 || IsWindowVisible(hwnd) == 0 {
+        return 0;
+    }
+    let mut rc = Rect::default();
+    if GetClientRect(hwnd, &mut rc) == 0 {
+        return 0;
+    }
+    let w = (rc.right - rc.left) as i64;
+    let h = (rc.bottom - rc.top) as i64;
+    if w > 0 && h > 0 {
+        w * h
+    } else {
+        0
+    }
+}
+
+struct WindowSearch {
+    target_pid: u32,
+    best_hwnd: *mut c_void,
+    best_area: i64,
+}
+
+unsafe extern "system" fn enum_top_windows_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+    let search = &mut *(lparam as *mut WindowSearch);
+    let mut pid = 0u32;
+    let _ = GetWindowThreadProcessId(hwnd, &mut pid);
+    if pid != search.target_pid {
+        return 1;
+    }
+    let area = client_area(hwnd);
+    if area > search.best_area {
+        search.best_area = area;
+        search.best_hwnd = hwnd;
+    }
+    1
+}
+
+unsafe extern "system" fn enum_child_windows_cb(hwnd: *mut c_void, lparam: isize) -> i32 {
+    let search = &mut *(lparam as *mut WindowSearch);
+    let area = client_area(hwnd);
+    if area > search.best_area {
+        search.best_area = area;
+        search.best_hwnd = hwnd;
+    }
+    1
+}
+
+unsafe fn find_best_top_window() -> *mut c_void {
+    let mut search = WindowSearch {
+        target_pid: GetCurrentProcessId(),
+        best_hwnd: std::ptr::null_mut(),
+        best_area: 0,
+    };
+    let _ = EnumWindows(enum_top_windows_cb, &mut search as *mut WindowSearch as isize);
+    search.best_hwnd
+}
+
+unsafe fn find_best_canvas_child(parent: *mut c_void) -> *mut c_void {
+    if parent.is_null() {
+        return std::ptr::null_mut();
+    }
+    let mut search = WindowSearch {
+        target_pid: 0,
+        best_hwnd: std::ptr::null_mut(),
+        best_area: 0,
+    };
+    let _ = EnumChildWindows(
+        parent,
+        enum_child_windows_cb,
+        &mut search as *mut WindowSearch as isize,
+    );
+    // Only treat a child as the primary canvas if it covers most of the parent (e.g. KiriKiri2 TScrollBox)
+    let parent_area = client_area(parent);
+    if !search.best_hwnd.is_null() && search.best_area > 0 && search.best_area * 2 >= parent_area {
+        search.best_hwnd
+    } else {
+        parent
+    }
+}
+
 pub fn register_window(hwnd: *mut c_void, hwnd_parent: *mut c_void) {
     if hwnd.is_null() || !hwnd_parent.is_null() {
         return;
@@ -240,8 +459,131 @@ pub fn register_window(hwnd: *mut c_void, hwnd_parent: *mut c_void) {
         if !st.enabled {
             return;
         }
-        if st.hwnd_game.is_null() {
-            st.hwnd_game = hwnd;
+        unsafe {
+            let new_area = client_area(hwnd);
+            let cur_area = client_area(st.hwnd_game);
+            // Never stay locked onto hidden 0x0 helper windows like Delphi's TApplication
+            if st.hwnd_game.is_null() || new_area > cur_area {
+                st.hwnd_game = hwnd;
+                if st.hwnd_canvas.is_null() || cur_area == 0 {
+                    st.hwnd_canvas = hwnd;
+                }
+            }
+        }
+    }
+}
+
+fn is_client_mouse_msg(msg: u32) -> bool {
+    matches!(
+        msg,
+        WM_MOUSEMOVE
+            | WM_LBUTTONDOWN
+            | WM_LBUTTONUP
+            | WM_LBUTTONDBLCLK
+            | WM_RBUTTONDOWN
+            | WM_RBUTTONUP
+            | WM_RBUTTONDBLCLK
+            | WM_MBUTTONDOWN
+            | WM_MBUTTONUP
+            | WM_MBUTTONDBLCLK
+    )
+}
+
+unsafe extern "system" fn canvas_wndproc(
+    hwnd: *mut c_void,
+    msg: u32,
+    w_param: usize,
+    mut l_param: isize,
+) -> isize {
+    let (orig_proc, active, lw, lh) = STATE
+        .lock()
+        .map(|st| {
+            (
+                st.orig_wndproc,
+                st.enabled && st.modern_mode && st.is_target_hwnd(hwnd),
+                st.logical_width,
+                st.logical_height,
+            )
+        })
+        .unwrap_or((0, false, 800, 600));
+
+    if active && is_client_mouse_msg(msg) {
+        let mut rc = Rect::default();
+        if GetClientRect(hwnd, &mut rc) != 0 {
+            let cw = rc.right - rc.left;
+            let ch = rc.bottom - rc.top;
+            if cw > 0 && ch > 0 {
+                let cx = (l_param as i16) as i32;
+                let cy = ((l_param >> 16) as i16) as i32;
+                let (scale, ox, oy) = map_factors(cw, ch, lw, lh);
+                if scale > 0.0 {
+                    let lx = ((cx as f64 - ox) / scale).round() as i32;
+                    let ly = ((cy as f64 - oy) / scale).round() as i32;
+                    let clx = lx.clamp(0, lw - 1) as i16 as u16 as usize;
+                    let cly = ly.clamp(0, lh - 1) as i16 as u16 as usize;
+                    l_param = (clx | (cly << 16)) as isize;
+                }
+            }
+        }
+    } else if active && msg == WM_ERASEBKGND {
+        return 1;
+    }
+
+    if orig_proc != 0 {
+        CallWindowProcA(orig_proc, hwnd, msg, w_param, l_param)
+    } else {
+        DefWindowProcA(hwnd, msg, w_param, l_param)
+    }
+}
+
+fn _skip_dummy_marker() {}
+        let mut rc = Rect::default();
+        if GetClientRect(hwnd, &mut rc) != 0 {
+            let cw = rc.right - rc.left;
+            let ch = rc.bottom - rc.top;
+            if cw > 0 && ch > 0 {
+                let cx = (l_param as i16) as i32;
+                let cy = ((l_param >> 16) as i16) as i32;
+                let (scale, ox, oy) = map_factors(cw, ch, lw, lh);
+                if scale > 0.0 {
+                    let lx = ((cx as f64 - ox) / scale).round() as i32;
+                    let ly = ((cy as f64 - oy) / scale).round() as i32;
+                    let clx = lx.clamp(0, lw - 1) as i16 as u16 as usize;
+                    let cly = ly.clamp(0, lh - 1) as i16 as u16 as usize;
+                    l_param = (clx | (cly << 16)) as isize;
+                }
+            }
+        }
+    }
+
+    if orig_proc != 0 {
+        CallWindowProcA(orig_proc, hwnd, msg, w_param, l_param)
+    } else {
+        DefWindowProcA(hwnd, msg, w_param, l_param)
+    }
+}
+
+fn ensure_canvas_subclassed(canvas_hwnd: *mut c_void) {
+    if canvas_hwnd.is_null() {
+        return;
+    }
+    let already = STATE
+        .lock()
+        .map(|st| st.subclassed_hwnd == canvas_hwnd && st.orig_wndproc != 0)
+        .unwrap_or(true);
+    if already {
+        return;
+    }
+    unsafe {
+        if IsWindow(canvas_hwnd) == 0 {
+            return;
+        }
+        let prev = set_wndproc_ptr(canvas_hwnd, canvas_wndproc as *const () as isize);
+        if prev != 0 && prev != (canvas_wndproc as *const () as isize) {
+            if let Ok(mut st) = STATE.lock() {
+                st.subclassed_hwnd = canvas_hwnd;
+                st.orig_wndproc = prev;
+            }
         }
     }
 }
@@ -376,12 +718,13 @@ fn present_to_window() {
     let Ok(mut st) = STATE.lock() else {
         return;
     };
-    if st.hwnd_game.is_null() || st.mem_dc.is_null() {
+    let target = st.present_hwnd();
+    if target.is_null() || st.mem_dc.is_null() {
         return;
     }
     unsafe {
         let mut rc = Rect::default();
-        if GetClientRect(st.hwnd_game, &mut rc) == 0 {
+        if GetClientRect(target, &mut rc) == 0 {
             return;
         }
         let cw = rc.right - rc.left;
@@ -392,7 +735,7 @@ fn present_to_window() {
         if !ensure_backbuffer(&mut st, cw, ch) {
             return;
         }
-        let dc_real = GetDC(st.hwnd_game);
+        let dc_real = GetDC(target);
         if dc_real.is_null() {
             return;
         }
@@ -423,11 +766,11 @@ fn present_to_window() {
             }
         }
         let _ = BitBlt(dc_real, 0, 0, cw, ch, st.back_dc, 0, 0, SRCCOPY);
-        let _ = ReleaseDC(st.hwnd_game, dc_real);
+        let _ = ReleaseDC(target, dc_real);
     }
 }
 
-fn apply_borderless_fullscreen(hwnd: *mut c_void) {
+fn apply_borderless_fullscreen(hwnd: *mut c_void, canvas: *mut c_void) {
     if hwnd.is_null() {
         return;
     }
@@ -445,16 +788,63 @@ fn apply_borderless_fullscreen(hwnd: *mut c_void) {
             dw_flags: 0,
         };
         if !monitor.is_null() && GetMonitorInfoW(monitor, &mut mi) != 0 {
+            let mw = mi.rc_monitor.right - mi.rc_monitor.left;
+            let mh = mi.rc_monitor.bottom - mi.rc_monitor.top;
             let _ = SetWindowPos(
                 hwnd,
-                HWND_TOPMOST,
+                HWND_TOP,
                 mi.rc_monitor.left,
                 mi.rc_monitor.top,
-                mi.rc_monitor.right - mi.rc_monitor.left,
-                mi.rc_monitor.bottom - mi.rc_monitor.top,
+                mw,
+                mh,
+                SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+            );
+            if !canvas.is_null() && canvas != hwnd && IsWindow(canvas) != 0 {
+                let _ = SetWindowPos(
+                    canvas,
+                    HWND_TOP,
+                    0,
+                    0,
+                    mw,
+                    mh,
+                    SWP_NOZORDER | SWP_SHOWWINDOW,
+                );
+            }
+        }
+    }
+}
+
+fn restore_windowed_style(
+    hwnd: *mut c_void,
+    saved_style: i32,
+    saved_ex_style: i32,
+    saved_rect: Rect,
+) {
+    if hwnd.is_null() {
+        return;
+    }
+    unsafe {
+        if IsWindow(hwnd) == 0 {
+            return;
+        }
+        if saved_style != 0 {
+            let _ = SetWindowLongA(hwnd, GWL_STYLE, saved_style);
+        }
+        let _ = SetWindowLongA(hwnd, GWL_EXSTYLE, saved_ex_style);
+        let w = saved_rect.right - saved_rect.left;
+        let h = saved_rect.bottom - saved_rect.top;
+        if w > 0 && h > 0 {
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_NOTOPMOST,
+                saved_rect.left,
+                saved_rect.top,
+                w,
+                h,
                 SWP_FRAMECHANGED | SWP_SHOWWINDOW,
             );
         }
+        let _ = InvalidateRect(hwnd, std::ptr::null(), 1);
     }
 }
 
@@ -484,27 +874,65 @@ fn handle_change_display_settings(lp_dev_mode: *mut c_void, dw_flags: u32) -> i3
         if (dw_flags & CDS_TEST) != 0 {
             return DISP_CHANGE_SUCCESSFUL;
         }
-        let (hwnd, lw, lh) = {
+        let (hwnd, canvas, lw, lh) = {
             let Ok(mut st) = STATE.lock() else {
                 return DISP_CHANGE_SUCCESSFUL;
             };
+            unsafe {
+                // Re-resolve top-level visible game window (avoids 0x0 Delphi TApplication)
+                let cur_area = client_area(st.hwnd_game);
+                if st.hwnd_game.is_null() || cur_area == 0 {
+                    let best = find_best_top_window();
+                    if !best.is_null() {
+                        st.hwnd_game = best;
+                    }
+                }
+                if !st.hwnd_game.is_null() {
+                    st.hwnd_canvas = find_best_canvas_child(st.hwnd_game);
+                    if !st.modern_mode && !st.has_saved_window {
+                        st.saved_style = GetWindowLongA(st.hwnd_game, GWL_STYLE);
+                        st.saved_ex_style = GetWindowLongA(st.hwnd_game, GWL_EXSTYLE);
+                        let mut wr = Rect::default();
+                        if GetWindowRect(st.hwnd_game, &mut wr) != 0 {
+                            st.saved_rect = wr;
+                            st.has_saved_window = true;
+                        }
+                    }
+                }
+            }
             st.modern_mode = true;
-            (st.hwnd_game, st.logical_width, st.logical_height)
+            (st.hwnd_game, st.hwnd_canvas, st.logical_width, st.logical_height)
         };
-        apply_borderless_fullscreen(hwnd);
+        ensure_canvas_subclassed(canvas);
+        apply_borderless_fullscreen(hwnd, canvas);
         notify_display_change(hwnd, lw, lh);
         return DISP_CHANGE_SUCCESSFUL;
     }
 
-    let hwnd = {
+    let (hwnd, has_saved, saved_style, saved_ex, saved_rect) = {
         let Ok(mut st) = STATE.lock() else {
             return DISP_CHANGE_SUCCESSFUL;
         };
         st.modern_mode = false;
-        st.hwnd_game
+        let saved = (
+            st.hwnd_game,
+            st.has_saved_window,
+            st.saved_style,
+            st.saved_ex_style,
+            st.saved_rect,
+        );
+        st.has_saved_window = false;
+        saved
     };
+    if has_saved {
+        restore_windowed_style(hwnd, saved_style, saved_ex, saved_rect);
+    }
     unsafe {
-        notify_display_change(hwnd, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        notify_display_change(
+            hwnd,
+            GetSystemMetrics(SM_CXSCREEN),
+            GetSystemMetrics(SM_CYSCREEN),
+        );
     }
     DISP_CHANGE_SUCCESSFUL
 }
@@ -525,18 +953,26 @@ pub unsafe extern "system" fn hook_change_display_settings_w(
 
 pub unsafe extern "system" fn hook_set_window_pos(
     hwnd: *mut c_void,
-    hwnd_insert_after: *mut c_void,
+    mut hwnd_insert_after: *mut c_void,
     mut x: i32,
     mut y: i32,
     mut cx: i32,
     mut cy: i32,
     mut u_flags: u32,
 ) -> i32 {
-    let active = STATE
+    let (is_game, is_child_canvas, game_hwnd) = STATE
         .lock()
-        .map(|st| st.enabled && st.modern_mode && !hwnd.is_null() && hwnd == st.hwnd_game)
-        .unwrap_or(false);
-    if active {
+        .map(|st| {
+            let active = st.enabled && st.modern_mode && !hwnd.is_null();
+            (
+                active && hwnd == st.hwnd_game,
+                active && hwnd == st.hwnd_canvas && st.hwnd_canvas != st.hwnd_game,
+                st.hwnd_game,
+            )
+        })
+        .unwrap_or((false, false, std::ptr::null_mut()));
+
+    if is_game {
         let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
         let mut mi = MonitorInfo {
             cb_size: std::mem::size_of::<MonitorInfo>() as u32,
@@ -550,6 +986,23 @@ pub unsafe extern "system" fn hook_set_window_pos(
             cx = mi.rc_monitor.right - mi.rc_monitor.left;
             cy = mi.rc_monitor.bottom - mi.rc_monitor.top;
             u_flags &= !(SWP_NOMOVE | SWP_NOSIZE);
+            // Never allow HWND_TOPMOST to trap Alt-Tab or Win+Shift+S screenshots
+            if hwnd_insert_after == (-1isize) as *mut c_void {
+                hwnd_insert_after = HWND_TOP;
+            }
+        }
+    } else if is_child_canvas && !game_hwnd.is_null() {
+        let mut rc = Rect::default();
+        if GetClientRect(game_hwnd, &mut rc) != 0 {
+            let cw = rc.right - rc.left;
+            let ch = rc.bottom - rc.top;
+            if cw > 0 && ch > 0 {
+                x = 0;
+                y = 0;
+                cx = cw;
+                cy = ch;
+                u_flags &= !(SWP_NOMOVE | SWP_NOSIZE);
+            }
         }
     }
     SetWindowPos(hwnd, hwnd_insert_after, x, y, cx, cy, u_flags)
@@ -557,7 +1010,7 @@ pub unsafe extern "system" fn hook_set_window_pos(
 
 pub unsafe extern "system" fn hook_get_dc(hwnd: *mut c_void) -> *mut c_void {
     if let Ok(mut st) = STATE.lock() {
-        if st.enabled && st.modern_mode && !hwnd.is_null() && hwnd == st.hwnd_game {
+        if st.enabled && st.modern_mode && st.is_target_hwnd(hwnd) {
             if ensure_mem_dc(&mut st) {
                 return st.mem_dc;
             }
@@ -567,12 +1020,12 @@ pub unsafe extern "system" fn hook_get_dc(hwnd: *mut c_void) -> *mut c_void {
 }
 
 pub unsafe extern "system" fn hook_release_dc(hwnd: *mut c_void, hdc: *mut c_void) -> i32 {
-    let (is_mem, is_game) = STATE
+    let (is_mem, is_target) = STATE
         .lock()
-        .map(|st| (!hdc.is_null() && hdc == st.mem_dc, !hwnd.is_null() && hwnd == st.hwnd_game))
+        .map(|st| (!hdc.is_null() && hdc == st.mem_dc, st.is_target_hwnd(hwnd)))
         .unwrap_or((false, false));
     if is_mem {
-        if is_game {
+        if is_target {
             present_to_window();
         }
         return 1;
@@ -592,7 +1045,7 @@ pub unsafe extern "system" fn hook_begin_paint(
         let Ok(mut st) = STATE.lock() else {
             return dc_real;
         };
-        if !(st.enabled && st.modern_mode && !hwnd.is_null() && hwnd == st.hwnd_game) {
+        if !(st.enabled && st.modern_mode && st.is_target_hwnd(hwnd)) {
             return dc_real;
         }
         if !ensure_mem_dc(&mut st) {
@@ -621,16 +1074,16 @@ pub unsafe extern "system" fn hook_end_paint(
     lp_paint: *const PaintStruct,
 ) -> i32 {
     if !lp_paint.is_null() {
-        let (is_mem, is_game) = STATE
+        let (is_mem, is_target) = STATE
             .lock()
             .map(|st| {
                 (
                     !(*lp_paint).hdc.is_null() && (*lp_paint).hdc == st.mem_dc,
-                    !hwnd.is_null() && hwnd == st.hwnd_game,
+                    st.is_target_hwnd(hwnd),
                 )
             })
             .unwrap_or((false, false));
-        if is_mem && is_game {
+        if is_mem && is_target {
             let saved = PAINT_STACK.with(|stack| stack.borrow_mut().pop());
             if let Some(prev) = saved {
                 let mut local = *lp_paint;
@@ -656,7 +1109,7 @@ pub unsafe extern "system" fn hook_screen_to_client(
         .lock()
         .map(|st| {
             (
-                st.enabled && st.modern_mode && !hwnd.is_null() && hwnd == st.hwnd_game,
+                st.enabled && st.modern_mode && st.is_target_hwnd(hwnd),
                 st.logical_width,
                 st.logical_height,
             )
@@ -699,7 +1152,7 @@ pub unsafe extern "system" fn hook_client_to_screen(
         .lock()
         .map(|st| {
             (
-                st.enabled && st.modern_mode && !hwnd.is_null() && hwnd == st.hwnd_game,
+                st.enabled && st.modern_mode && st.is_target_hwnd(hwnd),
                 st.logical_width,
                 st.logical_height,
             )
@@ -724,4 +1177,23 @@ pub unsafe extern "system" fn hook_client_to_screen(
     (*lp_point).x = sx.round() as i32;
     (*lp_point).y = sy.round() as i32;
     1
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn calc_dest_rect_pillarboxes_4_3_on_16_9() {
+        let (dw, dh, ox, oy) = calc_dest_rect(1920, 1080, 640, 480);
+        assert_eq!((dw, dh, ox, oy), (1440, 1080, 240, 0));
+    }
+
+    #[test]
+    fn map_factors_inverts_center_point() {
+        let (scale, ox, oy) = map_factors(1920, 1080, 640, 480);
+        assert!((scale - 2.25).abs() < 1e-9);
+        assert!((ox - 240.0).abs() < 1e-9);
+        assert!((oy - 0.0).abs() < 1e-9);
+    }
 }

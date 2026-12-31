@@ -23,6 +23,9 @@ pub struct ShimConfig {
     pub hook_display: bool,
     pub logical_width: i32,
     pub logical_height: i32,
+    /// Optional extra command-line arguments appended to GetCommandLineA/W
+    /// (e.g. `-fsmethod=cds -dbstyle=gdi` to force KiriKiri2 GDI + CDS fullscreen).
+    pub extra_args: String,
 }
 
 impl Default for ShimConfig {
@@ -43,6 +46,7 @@ impl Default for ShimConfig {
             hook_display: false,
             logical_width: 800,
             logical_height: 600,
+            extra_args: String::new(),
         }
     }
 }
@@ -134,6 +138,9 @@ impl ShimConfig {
                 ("display", "logical_height") => {
                     cfg.logical_height = val.parse::<i32>().unwrap_or(cfg.logical_height);
                 }
+                ("compat", "extra_args") | ("display", "extra_args") | ("", "extra_args") => {
+                    cfg.extra_args = val.to_string();
+                }
                 _ => {}
             }
         }
@@ -170,6 +177,7 @@ hook_fonts = true
 hook_display = true
 logical_width = 1024
 logical_height = 768
+extra_args = -fsmethod=cds -dbstyle=gdi
 "#;
         let cfg = ShimConfig::parse_ini(ini);
         assert_eq!(cfg.codepage, 932);
@@ -186,6 +194,7 @@ logical_height = 768
         assert!(cfg.hook_display);
         assert_eq!(cfg.logical_width, 1024);
         assert_eq!(cfg.logical_height, 768);
+        assert_eq!(cfg.extra_args, "-fsmethod=cds -dbstyle=gdi");
     }
 
     #[test]
@@ -199,5 +208,6 @@ logical_height = 768
         assert!(!cfg.hook_display);
         assert_eq!(cfg.logical_width, 800);
         assert_eq!(cfg.logical_height, 600);
+        assert!(cfg.extra_args.is_empty());
     }
 }

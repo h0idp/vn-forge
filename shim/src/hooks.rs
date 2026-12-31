@@ -26,6 +26,8 @@ const MIIM_STRING: u32 = 0x0000_0040;
 const MFT_NON_STRING_MASK: u32 = MF_BITMAP | MF_OWNERDRAW | MF_SEPARATOR;
 
 static CONFIG: OnceLock<ShimConfig> = OnceLock::new();
+static CMDLINE_A: OnceLock<Vec<u8>> = OnceLock::new();
+static CMDLINE_W: OnceLock<Vec<u16>> = OnceLock::new();
 
 fn cfg() -> &'static ShimConfig {
     CONFIG.get_or_init(ShimConfig::default)
@@ -144,6 +146,8 @@ struct MenuItemInfoW {
 extern "system" {
     fn GetModuleHandleW(lpModuleName: *const u16) -> *mut c_void;
     fn GetModuleFileNameW(hModule: *mut c_void, lpFilename: *mut u16, nSize: u32) -> u32;
+    fn GetCommandLineA() -> *mut u8;
+    fn GetCommandLineW() -> *mut u16;
     fn MultiByteToWideChar(
         code_page: u32,
         dw_flags: u32,
@@ -782,6 +786,58 @@ unsafe extern "system" fn hook_create_font_indirect_a(lplf: *const LogFontA) -> 
     CreateFontIndirectW(&lf_w)
 }
 
+// --- Command-line argument injection hooks (e.g. `-fsmethod=cds -dbstyle=gdi` for KiriKiri2) ---
+
+unsafe extern "system" fn hook_get_command_line_a() -> *mut u8 {
+    let orig_ptr = GetCommandLineA();
+    let extra = cfg().extra_args.trim();
+    if extra.is_empty() || orig_ptr.is_null() {
+        return orig_ptr;
+    }
+    let buf = CMDLINE_A.get_or_init(|| {
+        let mut len = 0usize;
+        while *orig_ptr.add(len) != 0 && len < 32768 {
+            len += 1;
+        }
+        let orig_slice = std::slice::from_raw_parts(orig_ptr, len);
+        let mut out = Vec::with_capacity(len + extra.len() + 2);
+        out.extend_from_slice(orig_slice);
+        let orig_lossy = String::from_utf8_lossy(orig_slice);
+        if !orig_lossy.contains(extra) {
+            out.push(b' ');
+            out.extend_from_slice(extra.as_bytes());
+        }
+        out.push(0);
+        out
+    });
+    buf.as_ptr() as *mut u8
+}
+
+unsafe extern "system" fn hook_get_command_line_w() -> *mut u16 {
+    let orig_ptr = GetCommandLineW();
+    let extra = cfg().extra_args.trim();
+    if extra.is_empty() || orig_ptr.is_null() {
+        return orig_ptr;
+    }
+    let buf = CMDLINE_W.get_or_init(|| {
+        let mut len = 0usize;
+        while *orig_ptr.add(len) != 0 && len < 32768 {
+            len += 1;
+        }
+        let orig_slice = std::slice::from_raw_parts(orig_ptr, len);
+        let orig_str = String::from_utf16_lossy(orig_slice);
+        let mut out = Vec::with_capacity(len + extra.len() + 2);
+        out.extend_from_slice(orig_slice);
+        if !orig_str.contains(extra) {
+            out.push(b' ' as u16);
+            out.extend(extra.encode_utf16());
+        }
+        out.push(0);
+        out
+    });
+    buf.as_ptr() as *mut u16
+}
+
 unsafe fn module_dir(hmodule: *mut c_void) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let len = GetModuleFileNameW(hmodule, buf.as_mut_ptr(), buf.len() as u32) as usize;
@@ -996,6 +1052,18 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
             dll_lower: "user32.dll",
             func_name: "ClientToScreen",
             replacement: crate::display::hook_client_to_screen as *const () as usize,
+        });
+    }
+    if !c.extra_args.is_empty() {
+        specs.push(HookSpec {
+            dll_lower: "kernel32.dll",
+            func_name: "GetCommandLineA",
+            replacement: hook_get_command_line_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "kernel32.dll",
+            func_name: "GetCommandLineW",
+            replacement: hook_get_command_line_w as *const () as usize,
         });
     }
 
