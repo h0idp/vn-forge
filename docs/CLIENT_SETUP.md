@@ -61,11 +61,13 @@ Point your agent to (or copy/symlink) the three folders under `skills/`:
 - `skills/vn-translator` — Multi-language localization (15 bundled guides + `_template.md`), VNDB seeding, single user checkpoint, Agent/API/Hybrid execution, QA gates.
 - `skills/vn-reverse-engineer` — Binary/PE/encoding inspection, scaffolding new engine adapters + playbooks, round-trip promotion, and clean Git contribution commits.
 
-Common skill folders by client (or pass the `SKILL.md` path directly in any other agent):
-- **Antigravity:** `~/.gemini/antigravity/skills/`
-- **Codex:** `~/.codex/skills/`
-- **Claude Code:** `~/.claude/skills/`
+**Recommended: Project-local installation** (keeps global agent contexts clean and avoids extra token overhead in unrelated projects). Copy or symlink the folders into your game/workspace directory instead of global user paths:
+- **Antigravity / Gemini:** `<project>/.gemini/skills/` (or pass the `SKILL.md` path directly)
+- **Codex:** `<project>/.codex/skills/`
+- **Claude Code:** `<project>/.claude/skills/`
 - **OpenCode / Cursor / Windsurf / Zed / Custom Agents:** Load `skills/<name>/SKILL.md` as project rules, custom instructions, or workspace skills.
+
+*(Only use global folders such as `~/.gemini/antigravity/skills/`, `~/.codex/skills/`, or `~/.claude/skills/` if you explicitly want `vn-forge` loaded in every session across all projects.)*
 
 ---
 
