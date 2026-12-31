@@ -948,6 +948,54 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
             replacement: hook_create_font_indirect_a as *const () as usize,
         });
     }
+    if c.hook_display {
+        crate::display::init(true, c.logical_width, c.logical_height);
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ChangeDisplaySettingsA",
+            replacement: crate::display::hook_change_display_settings_a as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ChangeDisplaySettingsW",
+            replacement: crate::display::hook_change_display_settings_w as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "SetWindowPos",
+            replacement: crate::display::hook_set_window_pos as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "GetDC",
+            replacement: crate::display::hook_get_dc as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ReleaseDC",
+            replacement: crate::display::hook_release_dc as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "BeginPaint",
+            replacement: crate::display::hook_begin_paint as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "EndPaint",
+            replacement: crate::display::hook_end_paint as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ScreenToClient",
+            replacement: crate::display::hook_screen_to_client as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "ClientToScreen",
+            replacement: crate::display::hook_client_to_screen as *const () as usize,
+        });
+    }
 
     let main_exe = GetModuleHandleW(std::ptr::null());
     if !main_exe.is_null() {

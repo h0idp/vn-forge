@@ -20,6 +20,9 @@ pub struct ShimConfig {
     pub hook_window_text: bool,
     pub hook_menus: bool,
     pub hook_fonts: bool,
+    pub hook_display: bool,
+    pub logical_width: i32,
+    pub logical_height: i32,
 }
 
 impl Default for ShimConfig {
@@ -37,6 +40,9 @@ impl Default for ShimConfig {
             hook_window_text: true,
             hook_menus: true,
             hook_fonts: true,
+            hook_display: false,
+            logical_width: 800,
+            logical_height: 600,
         }
     }
 }
@@ -119,6 +125,15 @@ impl ShimConfig {
                 ("compat", "hook_fonts") => {
                     cfg.hook_fonts = parse_bool(val, cfg.hook_fonts);
                 }
+                ("display", "hook_display") | ("compat", "hook_display") => {
+                    cfg.hook_display = parse_bool(val, cfg.hook_display);
+                }
+                ("display", "logical_width") => {
+                    cfg.logical_width = val.parse::<i32>().unwrap_or(cfg.logical_width);
+                }
+                ("display", "logical_height") => {
+                    cfg.logical_height = val.parse::<i32>().unwrap_or(cfg.logical_height);
+                }
                 _ => {}
             }
         }
@@ -150,6 +165,11 @@ hook_file_paths = false
 hook_window_text = true
 hook_menus = true
 hook_fonts = true
+
+[display]
+hook_display = true
+logical_width = 1024
+logical_height = 768
 "#;
         let cfg = ShimConfig::parse_ini(ini);
         assert_eq!(cfg.codepage, 932);
@@ -163,6 +183,9 @@ hook_fonts = true
         assert!(cfg.hook_window_text);
         assert!(cfg.hook_menus);
         assert!(cfg.hook_fonts);
+        assert!(cfg.hook_display);
+        assert_eq!(cfg.logical_width, 1024);
+        assert_eq!(cfg.logical_height, 768);
     }
 
     #[test]
@@ -173,5 +196,8 @@ hook_fonts = true
         assert_eq!(cfg.charset, -1);
         assert!(cfg.face_name.is_empty());
         assert!(cfg.hook_menus);
+        assert!(!cfg.hook_display);
+        assert_eq!(cfg.logical_width, 800);
+        assert_eq!(cfg.logical_height, 600);
     }
 }

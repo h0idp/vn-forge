@@ -3,6 +3,8 @@
 pub mod config;
 
 #[cfg(target_os = "windows")]
+mod display;
+#[cfg(target_os = "windows")]
 mod hooks;
 #[cfg(target_os = "windows")]
 mod iat;
