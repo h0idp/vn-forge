@@ -15,7 +15,11 @@ from vn_forge.adapters import (
 )
 from vn_forge.api_worker import translate_all_batches_via_api
 from vn_forge.batcher import merge_batch_results, plan_batches
-from vn_forge.contribution import prepare_engine_contribution, scaffold_engine_adapter
+from vn_forge.contribution import (
+    get_contribution_mode,
+    prepare_engine_contribution,
+    scaffold_engine_adapter,
+)
 from vn_forge.engine_registry import promote_quarantined_adapter
 from vn_forge.handoff import (
     build_patch_manifest,
@@ -252,9 +256,102 @@ def test_scaffold_promote_and_clean_git_contribution(tmp_path: Path) -> None:
     res = prepare_engine_contribution("my_custom_vn", repo_dir=tmp_path, create_commit=True)
     assert res["ready"] is True
     assert res["committed"] is True
+    assert res["pushed"] is False
+    assert res["contribution_mode"] == "community"
+    assert res["ask_user_before_push"] is True
     assert res["branch"] == "feat/engine-my_custom_vn"
     assert "engines/playbooks/my_custom_vn.md" in res["committed_files"]
     assert all(not f.startswith("work/") for f in res["committed_files"])
+
+
+def test_contribution_mode_maintainer_vs_community_auto_mode(tmp_path: Path) -> None:
+    # 1. Non-git directory -> local_only
+    non_git = tmp_path / "zip_copy"
+    non_git.mkdir()
+    assert get_contribution_mode(non_git)["mode"] == "local_only"
+
+    # 2. Create bare upstream remote + cloned working repo
+    bare = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "--bare", str(bare)], check=True, capture_output=True)
+
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    (repo / "engines" / "quarantine").mkdir(parents=True)
+    (repo / "engines" / "playbooks").mkdir(parents=True)
+    reg = repo / "engines" / "registry.json"
+    reg.write_text(json.dumps({"schema_version": "1.0.0", "engines": []}), encoding="utf-8")
+
+    subprocess.run(["git", "init", "-b", "main"], cwd=str(repo), check=True, capture_output=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=str(repo), check=True)
+    subprocess.run(["git", "remote", "add", "origin", "https://github.com/h0idp/vn-forge.git"], cwd=str(repo), check=True)
+    subprocess.run(["git", "add", "."], cwd=str(repo), check=True)
+    subprocess.run(["git", "commit", "-m", "init"], cwd=str(repo), check=True, capture_output=True)
+
+    # Community clone pointing to upstream h0idp/vn-forge
+    cmode = get_contribution_mode(repo)
+    assert cmode["mode"] == "community"
+    assert cmode["origin_is_upstream"] is True
+    assert cmode["auto_commit_local"] is True
+    assert cmode["auto_push"] is False
+    assert cmode["ask_user_before_push"] is True
+
+    scaffold_engine_adapter(
+        engine_id="comm_eng",
+        engine_name="Community Engine",
+        extensions=[".cmn"],
+        quarantine_dir=repo / "engines" / "quarantine",
+        playbooks_dir=repo / "engines" / "playbooks",
+    )
+    promote_quarantined_adapter(
+        "comm_eng",
+        roundtrip_verified=True,
+        quarantine_dir=repo / "engines" / "quarantine",
+        registry_path=reg,
+    )
+    comm_res = prepare_engine_contribution("comm_eng", repo_dir=repo, auto_mode=True)
+    assert comm_res["committed"] is True
+    assert comm_res["pushed"] is False
+    assert comm_res["ask_user_before_push"] is True
+    assert comm_res["community_pr_prompt"] is not None
+    assert any("gh repo fork h0idp/vn-forge" in cmd for cmd in comm_res["next_commands"])
+
+    # 3. Maintainer mode with local bare remote -> auto-commits AND auto-pushes
+    subprocess.run(["git", "remote", "set-url", "origin", str(bare)], cwd=str(repo), check=True)
+    subprocess.run(["git", "config", "--local", "vnforge.maintainer", "true"], cwd=str(repo), check=True)
+    mmode = get_contribution_mode(repo)
+    assert mmode["mode"] == "maintainer"
+    assert mmode["auto_push"] is True
+    assert mmode["ask_user_before_push"] is False
+
+    scaffold_engine_adapter(
+        engine_id="maint_eng",
+        engine_name="Maintainer Engine",
+        extensions=[".mnt"],
+        quarantine_dir=repo / "engines" / "quarantine",
+        playbooks_dir=repo / "engines" / "playbooks",
+    )
+    promote_quarantined_adapter(
+        "maint_eng",
+        roundtrip_verified=True,
+        quarantine_dir=repo / "engines" / "quarantine",
+        registry_path=reg,
+    )
+    (repo / "work").mkdir(exist_ok=True)
+    (repo / "work" / "game_dump.xp3").write_bytes(b"secret")
+
+    maint_res = prepare_engine_contribution("maint_eng", repo_dir=repo, auto_mode=True)
+    assert maint_res["committed"] is True
+    assert maint_res["pushed"] is True
+    assert maint_res["ask_user_before_push"] is False
+    assert all(not f.startswith("work/") for f in maint_res["committed_files"])
+    heads = subprocess.run(
+        ["git", "--git-dir", str(bare), "branch", "--list", "feat/engine-maint_eng"],
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout
+    assert "feat/engine-maint_eng" in heads
 
 
 def test_patcher_helpers_title_version_and_icon_detection(tmp_path: Path) -> None:

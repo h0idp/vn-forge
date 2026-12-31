@@ -36,6 +36,8 @@ Invoke this skill when `detect_engine_tool` returns `detected == "unknown"`, whe
 4. **Verify & Promote:**
    - Run `run_roundtrip_test()` on a clean copy and confirm the re-injected build boots cleanly in-game (including `Q.SAVE`/`Q.LOAD`).
    - Call `promote_adapter(engine_id, roundtrip_verified=true)` so future games on this engine are recognized automatically.
-5. **Grow `vn-forge` (Optional Live Contribution Commit):**
-   - Ask the user if they want to package this newly supported engine into a clean Git branch/commit for the repository.
-   - If approved, call `prepare_engine_contribution_tool(engine_id, create_commit=true)` — it allowlists ONLY `engines/registry.json`, `tools/catalog.json`, playbook, adapter, and synthetic tests (blocking `work/`, `tools/bin/`, and game binaries), creating branch `feat/engine-<engine_id>` ready for `git push` / `gh pr create`.
+5. **Grow `vn-forge` Automatically (Maintainer vs. Community Policy):**
+   - Once `run_roundtrip_test()`, `uv run pytest`, and (if Rust files changed) `cargo test` pass, call `prepare_engine_contribution_tool(engine_id, auto_mode=true)` (or check `get_contribution_mode_tool()` for broader reusable shim/pipeline improvements) — never ask mid-workflow whether to save verified local improvements.
+   - It strictly allowlists ONLY engine metadata (`engines/registry.json`, `engines/recipes.json`, `tools/catalog.json`), playbooks, adapters, and synthetic tests (automatically blocking `work/`, `tools/bin/`, `.env`, and game binaries).
+   - **Maintainer mode (`git config vnforge.maintainer true`):** automatically commits on a clean branch and pushes to the repository without interrupting.
+   - **Community mode (all other users):** automatically commits the verified improvement locally on `feat/engine-<engine_id>` without interrupting, **NEVER auto-pushes**, and asks the user **once at the end of the project** (using `community_pr_prompt`) whether they want to push/fork and open a Pull Request to `h0idp/vn-forge` for maintainer review.

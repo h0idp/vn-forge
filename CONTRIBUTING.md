@@ -18,10 +18,11 @@
    - Verify lossless identity round-trip (`run_roundtrip_test`) and add a unit test in `tests/test_<engine_id>.py` using minimal synthetic fixture data (never real copyrighted game files!).
 4. **Promote to Registry:**
    - Call `promote_adapter(engine_id, roundtrip_verified=true)` to register the fingerprint in `engines/registry.json`.
-5. **Create a Clean Contribution Branch & Commit:**
-   - Call `prepare_engine_contribution_tool(engine_id, create_commit=true)`.
+5. **Auto-Save Locally & Contribute via Pull Request (`h0idp/vn-forge`):**
+   - Call `prepare_engine_contribution_tool(engine_id, auto_mode=true)` (or check `get_contribution_mode_tool()`).
    - This tool **strictly allowlists** only engine metadata, `tools/catalog.json`, playbooks, adapter code, and synthetic tests—it automatically blocks `work/`, `tools/bin/`, `.env`, keys, executables, and game archives (`.xp3`, `.rpa`, `.arc`, `.cmp`, etc.).
-   - Push the branch and open a Pull Request (`git push -u origin feat/engine-<engine_id>` + `gh pr create`).
+   - **Community contributors (default):** verified improvements are committed cleanly on a local branch (`feat/engine-<engine_id>`) without interrupting your translation and are **never auto-pushed**. At the end of the project, the agent asks once if you want to push to your fork and open a Pull Request to `h0idp/vn-forge` for maintainer review.
+   - **Repository maintainer only (opt-in local config):** setting `git config --local vnforge.maintainer true` (stored only in local `.git/config`, never committed) allows agents to auto-commit and push verified allowlisted improvements directly.
 
 ## License & Legal Rules
 

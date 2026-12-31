@@ -24,7 +24,11 @@ from .batcher import (
     refresh_batch_context,
     refresh_next_pending_batch_context,
 )
-from .contribution import prepare_engine_contribution, scaffold_engine_adapter
+from .contribution import (
+    get_contribution_mode,
+    prepare_engine_contribution,
+    scaffold_engine_adapter,
+)
 from .engine_registry import (
     detect_engine,
     promote_quarantined_adapter,
@@ -828,18 +832,34 @@ def scaffold_engine_adapter_tool(
 
 
 @mcp.tool()
+def get_contribution_mode_tool() -> dict[str, Any]:
+    """Detect whether this repo is in maintainer mode (`vnforge.maintainer=true`) or community mode (local auto-commit + opt-in PR to `h0idp/vn-forge`)."""
+    return get_contribution_mode()
+
+
+@mcp.tool()
 def prepare_engine_contribution_tool(
     engine_id: str,
     branch_name: str | None = None,
     commit_message: str | None = None,
     create_commit: bool = False,
+    push: bool = False,
+    auto_mode: bool = False,
+    remote: str = "origin",
 ) -> dict[str, Any]:
-    """Prepare (or create) a clean, allowlisted Git branch & commit for a newly promoted engine and playbook."""
+    """Prepare, commit, and optionally push a clean, allowlisted Git branch for a newly promoted engine and playbook.
+
+    With `auto_mode=True`: maintainer clones (`vnforge.maintainer=true`) commit & push automatically;
+    community clones commit silently on a local branch without pushing and return a PR prompt for the user.
+    """
     return prepare_engine_contribution(
         engine_id=engine_id,
         branch_name=branch_name,
         commit_message=commit_message,
         create_commit=create_commit,
+        push=push,
+        auto_mode=auto_mode,
+        remote=remote,
     )
 
 
