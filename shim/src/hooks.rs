@@ -507,7 +507,7 @@ unsafe extern "system" fn hook_create_window_ex_a(
     };
     let w_title = ansi_to_wide_nul(lp_window_name, cfg().codepage);
     let title_ptr = w_title.as_ref().map_or(std::ptr::null(), |v| v.as_ptr());
-    CreateWindowExW(
+    let hwnd = CreateWindowExW(
         dw_ex_style,
         class_ptr,
         title_ptr,
@@ -520,7 +520,9 @@ unsafe extern "system" fn hook_create_window_ex_a(
         h_menu,
         h_instance,
         lp_param,
-    )
+    );
+    crate::display::register_window(hwnd, hwnd_parent);
+    hwnd
 }
 
 // --- Native Win32 Menu ANSI -> Wide hooks (prevents menu bar mojibake in KiriKiri/VCL/etc.) ---
