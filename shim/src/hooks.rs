@@ -525,7 +525,7 @@ unsafe extern "system" fn hook_create_window_ex_a(
         h_instance,
         lp_param,
     );
-    crate::display::register_window(hwnd, hwnd_parent);
+    crate::display::register_window(hwnd, dw_style, hwnd_parent);
     hwnd
 }
 
@@ -1025,8 +1025,18 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
         });
         specs.push(HookSpec {
             dll_lower: "user32.dll",
+            func_name: "GetClientRect",
+            replacement: crate::display::hook_get_client_rect as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
             func_name: "GetDC",
             replacement: crate::display::hook_get_dc as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "user32.dll",
+            func_name: "GetDCEx",
+            replacement: crate::display::hook_get_dc_ex as *const () as usize,
         });
         specs.push(HookSpec {
             dll_lower: "user32.dll",
@@ -1052,6 +1062,21 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
             dll_lower: "user32.dll",
             func_name: "ClientToScreen",
             replacement: crate::display::hook_client_to_screen as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "gdi32.dll",
+            func_name: "BitBlt",
+            replacement: crate::display::hook_bit_blt as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "gdi32.dll",
+            func_name: "StretchBlt",
+            replacement: crate::display::hook_stretch_blt as *const () as usize,
+        });
+        specs.push(HookSpec {
+            dll_lower: "gdi32.dll",
+            func_name: "StretchDIBits",
+            replacement: crate::display::hook_stretch_di_bits as *const () as usize,
         });
     }
     if !c.extra_args.is_empty() {
