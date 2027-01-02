@@ -838,6 +838,14 @@ unsafe extern "system" fn hook_get_command_line_w() -> *mut u16 {
     buf.as_ptr() as *mut u16
 }
 
+pub fn expand_extra_args(raw: &str, exe_dir: &str) -> String {
+    if raw.is_empty() || exe_dir.is_empty() {
+        return raw.to_string();
+    }
+    let clean_dir = exe_dir.trim_end_matches(['\\', '/']);
+    raw.replace("{exe_dir}", clean_dir)
+}
+
 unsafe fn module_dir(hmodule: *mut c_void) -> Option<PathBuf> {
     let mut buf = [0u16; 1024];
     let len = GetModuleFileNameW(hmodule, buf.as_mut_ptr(), buf.len() as u32) as usize;
@@ -851,11 +859,16 @@ unsafe fn module_dir(hmodule: *mut c_void) -> Option<PathBuf> {
 /// Initialize configuration, load optional private font, and patch the host executable's IAT.
 pub unsafe fn install_all_hooks(self_module: *mut c_void) {
     let base_dir = module_dir(self_module).or_else(|| module_dir(std::ptr::null_mut()));
-    let loaded_cfg = base_dir
+    let mut loaded_cfg = base_dir
         .as_ref()
         .and_then(|dir| std::fs::read_to_string(dir.join("vn_forge_shim.ini")).ok())
         .map(|text| ShimConfig::parse_ini(&text))
         .unwrap_or_default();
+    if !loaded_cfg.extra_args.is_empty() {
+        if let Some(dir) = &base_dir {
+            loaded_cfg.extra_args = expand_extra_args(&loaded_cfg.extra_args, &dir.to_string_lossy());
+        }
+    }
 
     let _ = CONFIG.set(loaded_cfg);
     let c = cfg();
@@ -1103,5 +1116,25 @@ pub unsafe fn install_all_hooks(self_module: *mut c_void) {
         if !hmod.is_null() {
             let _ = patch_module_iat(hmod as *mut u8, &specs);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn expands_exe_dir_placeholder_in_extra_args() {
+        assert_eq!(
+            expand_extra_args(
+                r#"-startup="{exe_dir}\vn_forge_boot.tjs""#,
+                r"D:\Games\My VN\"
+            ),
+            r#"-startup="D:\Games\My VN\vn_forge_boot.tjs""#
+        );
+        assert_eq!(
+            expand_extra_args("-fsmethod=cds -dbstyle=gdi", r"D:\Games\My VN"),
+            "-fsmethod=cds -dbstyle=gdi"
+        );
     }
 }

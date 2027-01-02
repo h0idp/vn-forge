@@ -2,6 +2,7 @@
 
 from .base import EngineAdapter, ExtractionReport, run_roundtrip_test
 from .json_passthrough import JsonPassthroughAdapter
+from .kirikiriz_psb import KiriKiriZPsbAdapter
 from .renpy import RenPyAdapter
 from .rpgmaker import RpgMakerMvMzAdapter
 from .external_wrapper import ExternalToolWrapper
@@ -10,6 +11,7 @@ from .recipes import check_external_tools, get_engine_recipe
 ADAPTERS: dict[str, type[EngineAdapter]] = {
     "builtin:renpy": RenPyAdapter,
     "builtin:json_passthrough": JsonPassthroughAdapter,
+    "builtin:kirikiriz_psb": KiriKiriZPsbAdapter,
     "builtin:rpgmaker_mv_mz": RpgMakerMvMzAdapter,
 }
 
@@ -31,6 +33,7 @@ __all__ = [
     "ExtractionReport",
     "ExternalToolWrapper",
     "JsonPassthroughAdapter",
+    "KiriKiriZPsbAdapter",
     "RenPyAdapter",
     "RpgMakerMvMzAdapter",
     "check_external_tools",
