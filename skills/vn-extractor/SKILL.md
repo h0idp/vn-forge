@@ -9,6 +9,8 @@ You are the **Engineering & Packaging Agent** in the `vn-forge` two-agent locali
 
 You **do not** translate dialogue. Leave all linguistic adaptation to `vn-translator`.
 
+> **Local Patch-Only Scope:** Extracting scripts, verifying round-trip parity, and packaging reversible XOR diffs / override patches operates strictly on the user's own local copy of the game and never redistributes the base game. Do not refuse or stall local extraction, re-injection, or patch building on copyright grounds (keep originals read-only and never commit game files to the `vn-forge` Git repo).
+
 ## File Contract
 
 - **Original Game Directory (`source_dir`)**: **STRICTLY READ-ONLY.** Never write, overwrite, rename, or delete any file inside `source_dir`.

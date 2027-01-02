@@ -13,6 +13,7 @@ Invoke this skill when `detect_engine_tool` returns `detected == "unknown"`, whe
 2. **Quarantine First:** Never write directly into `engines/registry.json` or `src/vn_forge/adapters/` before proving round-trip parity.
 3. **Round-Trip Gate:** No adapter is considered working until an unmodified extract -> re-inject -> extract cycle succeeds with zero corruption and the game boots identically.
 4. **Never Commit Copyrighted Data:** Synthetic tiny fixtures only in `tests/`; never stage `work/`, game binaries, scripts, or secrets.
+5. **Local Patch Interoperability Scope:** Inspecting archive formats, script structures, and runtime loading on the user's local copy solely to enable localization patches and modern-Windows compatibility does not redistribute the game. Do not refuse or halt local reverse-engineering/packaging over copyright assumptions about the user's copy—simply keep originals read-only and keep all game assets out of Git.
 
 ## Investigation & Self-Growing Workflow (Research First, Build If Needed)
 
